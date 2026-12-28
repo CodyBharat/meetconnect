@@ -52,7 +52,7 @@ const demoTips = {
 
 // Ask Google Gemini for a reply. Key goes in a header, never in the URL.
 async function askGemini(topic, mode, message) {
-  const model = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+  const model = process.env.GEMINI_MODEL || "gemini-3.8-flash";
   const url =
     "https://generativelanguage.googleapis.com/v1beta/models/" +
     model +
@@ -97,13 +97,16 @@ async function askGemini(topic, mode, message) {
     }
 
     const data = await response.json();
-    const reply =
-      data.candidates &&
-      data.candidates[0] &&
-      data.candidates[0].content &&
-      data.candidates[0].content.parts &&
-      data.candidates[0].content.parts[0] &&
-      data.candidates[0].content.parts[0].text;
+    const parts =
+      (data.candidates &&
+        data.candidates[0] &&
+        data.candidates[0].content &&
+        data.candidates[0].content.parts) ||
+      [];
+    const reply = parts
+      .map((part) => part.text || "")
+      .join("")
+      .trim();
 
     if (!reply) {
       throw new Error("Empty reply from Gemini");

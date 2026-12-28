@@ -2,14 +2,12 @@
 
 MeetConnect helps students and job seekers find a peer for mock interview practice. You can make your profile, find a peer with matching skills, schedule a session, and give feedback after the session.
 
-GitHub link: (add link here)
-Live link: (add link here)
-API documentation: MeetConnect-API.postman_collection.json in this repo (add Postman link here)
+API documentation: MeetConnect-API.postman_collection.json in this repo.
 
 ## Features
 
-- Register and login with JWT
-- Profile with headline, bio, skills, interests, experience and availability
+- Register and login with JWT, with login rate limiting and security headers
+- Profile with headline, bio, skills, interests, experience and availability. After saving, the website takes the user to Find Peers
 - Find peers with search and filters
 - Match score out of 100 for every peer
 - Schedule mock interview on topics like DSA, React, HR, System Design and JavaScript
@@ -43,7 +41,7 @@ meetconnect/
   server/        Node and Express backend
     models/      User, Session, Feedback, Notification
     routes/      auth, users, sessions, notifications, ai
-    middleware/  auth.js
+    middleware/  auth.js, rateLimit.js
     utils/       matchScore.js
     seed.js      demo users
     test-api.js  simple API test
@@ -70,7 +68,7 @@ JWT_SECRET=your_secret_key_here
 PORT=5000
 CLIENT_URL=http://localhost:5173
 GEMINI_API_KEY=
-GEMINI_MODEL=gemini-2.5-flash
+GEMINI_MODEL=gemini-3.8-flash
 ```
 
 Then add demo users and start server. Note: seed resets MeetConnect demo data in that database, so run it only for first setup or a full reset:
@@ -184,6 +182,7 @@ It has 82 tests. It tests health, register, login, wrong inputs, profile validat
 - Email reminders before session
 - Calendar sync
 - Chat between peers
+- OTP login verification
 
 ## Author
 
