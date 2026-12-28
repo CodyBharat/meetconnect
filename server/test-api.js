@@ -1,0 +1,801 @@
+// Simple API test using an in-memory MongoDB.
+// Run with: npm test
+process.env.JWT_SECRET = "test_secret_for_local_testing";
+process.env.CLIENT_URL =
+  "https://meetconnect.example.com, https://www.meetconnect.example.com";
+delete process.env.GEMINI_API_KEY; // test AI coach in demo mode
+
+const mongoose = require("mongoose");
+const { MongoMemoryServer } = require("mongodb-memory-server");
+const app = require("./app");
+const seedData = require("./seed");
+const calculateMatchScore = require("./utils/matchScore");
+
+let passed = 0;
+let failed = 0;
+
+function check(name, condition) {
+  if (condition) {
+    console.log("PASS - " + name);
+    passed = passed + 1;
+  } else {
+    console.log("FAIL - " + name);
+    failed = failed + 1;
+  }
+}
+
+async function request(base, method, path, body, token) {
+  const options = { method, headers: { "Content-Type": "application/json" } };
+  if (token) options.headers.Authorization = "Bearer " + token;
+  if (body) options.body = JSON.stringify(body);
+  const res = await fetch(base + path, options);
+  const data = await res.json();
+  return { status: res.status, data };
+}
+
+async function runTests() {
+  const mongo = await MongoMemoryServer.create();
+  await mongoose.connect(mongo.getUri());
+  await seedData();
+
+  const server = app.listen(0);
+  const base = "http://127.0.0.1:" + server.address().port;
+  const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+  const dayAfter = new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString();
+
+  try {
+    // Health
+    let r = await request(base, "GET", "/api/health");
+    check("health check", r.status === 200 && r.data.success === true);
+
+    // Register two new users
+    r = await request(base, "POST", "/api/auth/register", {
+      name: "Test One",
+      email: "one@test.com",
+      password: "test1234",
+    });
+    check("register user one", r.status === 201 && r.data.data.token);
+    const tokenOne = r.data.data.token;
+    check(
+      "password hash is not returned",
+      JSON.stringify(r.data).includes("passwordHash") === false
+    );
+
+    r = await request(base, "POST", "/api/auth/register", {
+      name: "Test Two",
+      email: "two@test.com",
+      password: "test1234",
+    });
+    check("register user two", r.status === 201 && r.data.data.token);
+    const tokenTwo = r.data.data.token;
+    const userTwoId = r.data.data.user.id;
+
+    // Login
+    r = await request(base, "POST", "/api/auth/login", {
+      email: "demo@meetconnect.app",
+      password: "demo1234",
+    });
+    check("demo login works", r.status === 200 && r.data.data.token);
+
+    r = await request(base, "POST", "/api/auth/login", {
+      email: "demo@meetconnect.app",
+      password: "wrongpass",
+    });
+    check("wrong login is rejected", r.status === 401);
+
+    // Protected route without token
+    r = await request(base, "GET", "/api/auth/me");
+    check("protected route without token is rejected", r.status === 401);
+
+    // Me
+    r = await request(base, "GET", "/api/auth/me", null, tokenOne);
+    check("get my profile", r.status === 200 && r.data.data.name === "Test One");
+
+    // Update profiles so match score can be checked
+    r = await request(
+      base,
+      "PUT",
+      "/api/users/me",
+      {
+        headline: "React learner",
+        skills: ["React", "JavaScript"],
+        interests: ["Frontend"],
+        experienceLevel: "Fresher",
+        availability: [{ day: "Monday", startTime: "18:00", endTime: "20:00" }],
+      },
+      tokenOne
+    );
+    check("update my profile", r.status === 200 && r.data.data.skills.length === 2);
+
+    r = await request(
+      base,
+      "PUT",
+      "/api/users/me",
+      {
+        skills: ["React", "JavaScript", "CSS"],
+        interests: ["Frontend"],
+        experienceLevel: "Fresher",
+        availability: [{ day: "Monday", startTime: "18:00", endTime: "20:00" }],
+      },
+      tokenTwo
+    );
+    check("update peer profile", r.status === 200);
+
+    // Peers list and match score
+    // Shared skills 2 = 20, shared interest 1 = 10, same level = 20, availability = 10, total 60
+    r = await request(base, "GET", "/api/users/peers?search=Test Two", null, tokenOne);
+    check(
+      "peers list with correct match score 60",
+      r.status === 200 &&
+        r.data.data.length === 1 &&
+        r.data.data[0].matchScore === 60
+    );
+
+    r = await request(base, "GET", "/api/users/peers?skill=React", null, tokenOne);
+    check(
+      "peers filter by skill",
+      r.status === 200 && r.data.data.length > 0 &&
+        r.data.data.every((p) => p.skills.includes("React"))
+    );
+
+    r = await request(base, "GET", "/api/users/" + userTwoId, null, tokenOne);
+    check("get one peer profile", r.status === 200 && r.data.data.name === "Test Two");
+
+    // Create session
+    r = await request(
+      base,
+      "POST",
+      "/api/sessions",
+      { peerId: userTwoId, topic: "React", scheduledAt: tomorrow, message: "Please practice with me" },
+      tokenOne
+    );
+    check("create session request", r.status === 201 && r.data.data.status === "requested");
+    const sessionId = r.data.data._id;
+
+    // Double booking at same time
+    r = await request(
+      base,
+      "POST",
+      "/api/sessions",
+      { peerId: userTwoId, topic: "DSA", scheduledAt: tomorrow },
+      tokenOne
+    );
+    check("double booking is rejected", r.status === 400);
+
+    // Peer notification
+    r = await request(base, "GET", "/api/notifications", null, tokenTwo);
+    check(
+      "peer got session request notification",
+      r.status === 200 && r.data.data.length === 1 && r.data.data[0].isRead === false
+    );
+    const notificationId = r.data.data[0]._id;
+
+    // Accept
+    r = await request(
+      base,
+      "PUT",
+      "/api/sessions/" + sessionId + "/respond",
+      { action: "accept" },
+      tokenTwo
+    );
+    check("peer accepts session", r.status === 200 && r.data.data.status === "accepted");
+
+    // Reschedule to day after, then complete
+    r = await request(
+      base,
+      "PUT",
+      "/api/sessions/" + sessionId + "/reschedule",
+      { scheduledAt: dayAfter },
+      tokenOne
+    );
+    check("reschedule session", r.status === 200);
+
+    r = await request(base, "GET", "/api/sessions?status=accepted", null, tokenOne);
+    check("sessions filter by status", r.status === 200 && r.data.data.length === 1);
+
+    r = await request(
+      base,
+      "PUT",
+      "/api/sessions/" + sessionId + "/complete",
+      {},
+      tokenOne
+    );
+    check("complete session", r.status === 200 && r.data.data.status === "completed");
+
+    // Feedback and rating
+    r = await request(
+      base,
+      "POST",
+      "/api/sessions/" + sessionId + "/feedback",
+      { rating: 5, strengths: "Good React basics", improvements: "Speak slowly", comments: "Nice session" },
+      tokenOne
+    );
+    check("give feedback after completion", r.status === 201);
+
+    r = await request(base, "GET", "/api/users/" + userTwoId, null, tokenOne);
+    check(
+      "peer rating and total sessions updated",
+      r.status === 200 && r.data.data.averageRating === 5 && r.data.data.totalSessions === 1
+    );
+
+    r = await request(
+      base,
+      "POST",
+      "/api/sessions/" + sessionId + "/feedback",
+      { rating: 4 },
+      tokenOne
+    );
+    check("second feedback is rejected", r.status === 400);
+
+    // Mark notification read
+    r = await request(
+      base,
+      "PUT",
+      "/api/notifications/" + notificationId + "/read",
+      {},
+      tokenTwo
+    );
+    check("mark notification as read", r.status === 200 && r.data.data.isRead === true);
+
+    // Cancel flow on a new session
+    r = await request(
+      base,
+      "POST",
+      "/api/sessions",
+      { peerId: userTwoId, topic: "HR", scheduledAt: tomorrow },
+      tokenOne
+    );
+    const cancelId = r.data.data._id;
+    r = await request(
+      base,
+      "PUT",
+      "/api/sessions/" + cancelId + "/cancel",
+      {},
+      tokenOne
+    );
+    check("cancel session", r.status === 200 && r.data.data.status === "cancelled");
+
+    // AI Interview Coach (demo mode, no API key in test)
+    r = await request(base, "POST", "/api/ai/coach", {
+      topic: "React",
+      mode: "question",
+    });
+    check("ai coach without token is rejected", r.status === 401);
+
+    r = await request(
+      base,
+      "POST",
+      "/api/ai/coach",
+      { topic: "React", mode: "question" },
+      tokenOne
+    );
+    check(
+      "ai coach demo practice question",
+      r.status === 200 && r.data.data.reply && r.data.data.mode === "demo"
+    );
+
+    r = await request(
+      base,
+      "POST",
+      "/api/ai/coach",
+      { topic: "DSA", mode: "doubt", message: "What is binary search?" },
+      tokenOne
+    );
+    check(
+      "ai coach demo doubt reply",
+      r.status === 200 && r.data.data.reply && r.data.data.mode === "demo"
+    );
+
+    r = await request(
+      base,
+      "POST",
+      "/api/ai/coach",
+      { topic: "Cooking", mode: "question" },
+      tokenOne
+    );
+    check("ai coach invalid topic is rejected", r.status === 400);
+
+    r = await request(
+      base,
+      "POST",
+      "/api/ai/coach",
+      { topic: "React", mode: "joke" },
+      tokenOne
+    );
+    check("ai coach invalid mode is rejected", r.status === 400);
+
+    r = await request(
+      base,
+      "POST",
+      "/api/ai/coach",
+      { topic: "React", mode: "feedback" },
+      tokenOne
+    );
+    check("ai coach feedback without message is rejected", r.status === 400);
+
+    // ---------- Extra checks for validation and bug fixes ----------
+
+    // Duplicate email with different case and spaces around it
+    r = await request(base, "POST", "/api/auth/register", {
+      name: "Copy Cat",
+      email: "  ONE@test.com ",
+      password: "test1234",
+    });
+    check(
+      "duplicate email with different case and spaces is rejected",
+      r.status === 400 && r.data.message === "Email is already registered"
+    );
+
+    r = await request(base, "POST", "/api/auth/register", {
+      name: "   ",
+      email: "spaces@test.com",
+      password: "test1234",
+    });
+    check("spaces-only name is rejected", r.status === 400);
+
+    r = await request(base, "POST", "/api/auth/register", {
+      name: "Bad Email",
+      email: "not-an-email",
+      password: "test1234",
+    });
+    check("bad email format is rejected", r.status === 400);
+
+    r = await request(base, "POST", "/api/auth/register", {
+      name: 123,
+      email: "number@test.com",
+      password: "test1234",
+    });
+    check("non-text name is rejected with 400", r.status === 400);
+
+    r = await request(base, "POST", "/api/auth/login", {
+      email: "one@test.com",
+      password: 123456,
+    });
+    check("non-text password is rejected with 400", r.status === 400);
+
+    // Login trims spaces and ignores email case
+    r = await request(base, "POST", "/api/auth/login", {
+      email: "  One@Test.com ",
+      password: "test1234",
+    });
+    check("login trims email and ignores case", r.status === 200);
+
+    // Register trims name and email before saving
+    r = await request(base, "POST", "/api/auth/register", {
+      name: "  Test Three  ",
+      email: " Three@Test.com ",
+      password: "test1234",
+    });
+    check(
+      "register trims name and email",
+      r.status === 201 &&
+        r.data.data.user.name === "Test Three" &&
+        r.data.data.user.email === "three@test.com"
+    );
+    const tokenThree = r.data.data.token;
+    const userThreeId = r.data.data.user.id;
+
+    // Profile validation: wrong input is 400, never 500
+    r = await request(base, "PUT", "/api/users/me", { skills: "React" }, tokenThree);
+    check("profile skills as text is rejected", r.status === 400);
+
+    r = await request(
+      base, "PUT", "/api/users/me", { skills: ["React", 42] }, tokenThree
+    );
+    check("profile skill as number is rejected", r.status === 400);
+
+    r = await request(
+      base, "PUT", "/api/users/me", { headline: 123 }, tokenThree
+    );
+    check("profile headline as number is rejected", r.status === 400);
+
+    r = await request(
+      base, "PUT", "/api/users/me", { experienceLevel: "" }, tokenThree
+    );
+    check("profile empty experience level is rejected", r.status === 400);
+
+    r = await request(
+      base, "PUT", "/api/users/me", { experienceLevel: "Expert" }, tokenThree
+    );
+    check("profile wrong experience level is rejected", r.status === 400);
+
+    r = await request(
+      base,
+      "PUT",
+      "/api/users/me",
+      { availability: [{ day: "Funday", startTime: "18:00", endTime: "20:00" }] },
+      tokenThree
+    );
+    check("profile availability wrong day is rejected", r.status === 400);
+
+    r = await request(
+      base,
+      "PUT",
+      "/api/users/me",
+      { availability: [{ day: "Monday", startTime: "20:00", endTime: "18:00" }] },
+      tokenThree
+    );
+    check("profile availability end before start is rejected", r.status === 400);
+
+    r = await request(
+      base,
+      "PUT",
+      "/api/users/me",
+      { availability: [{ day: "Monday", startTime: "25:00", endTime: "26:00" }] },
+      tokenThree
+    );
+    check("profile availability wrong time format is rejected", r.status === 400);
+
+    // Duplicate skills/interests are saved only once
+    r = await request(
+      base,
+      "PUT",
+      "/api/users/me",
+      {
+        skills: ["React", " react ", "GraphQL", "REACT"],
+        interests: ["Frontend", "frontend"],
+        experienceLevel: "Fresher",
+        availability: [{ day: "monday", startTime: "18:00", endTime: "20:00" }],
+      },
+      tokenThree
+    );
+    check(
+      "profile duplicate skills and interests are removed",
+      r.status === 200 &&
+        r.data.data.skills.length === 2 &&
+        r.data.data.interests.length === 1 &&
+        r.data.data.availability[0].day === "Monday"
+    );
+
+    // Match score does not double-count duplicate skills/interests:
+    // 1 shared skill = 10, 1 shared interest = 10, same level = 20,
+    // availability = 10, total 50
+    const dupScore = calculateMatchScore(
+      {
+        skills: ["React", "React", " react "],
+        interests: ["Frontend", "Frontend"],
+        experienceLevel: "Fresher",
+      },
+      {
+        skills: ["react", "REACT"],
+        interests: ["frontend", "FRONTEND"],
+        experienceLevel: "Fresher",
+        availability: [{ day: "Monday", startTime: "18:00", endTime: "20:00" }],
+      }
+    );
+    check("match score does not double-count duplicates", dupScore === 50);
+
+    // Peers search also matches skills, and filter spaces are trimmed
+    r = await request(
+      base, "GET", "/api/users/peers?search=%20graphql%20", null, tokenOne
+    );
+    check(
+      "peers search matches skills",
+      r.status === 200 &&
+        r.data.data.length === 1 &&
+        r.data.data[0].id === userThreeId
+    );
+
+    r = await request(base, "GET", "/api/users/peers", null, tokenOne);
+    check(
+      "peers list does not return password hash",
+      r.status === 200 && JSON.stringify(r.data).includes("passwordHash") === false
+    );
+
+    // Wrong-format ids are 404, never 500
+    r = await request(base, "GET", "/api/users/not-an-id", null, tokenOne);
+    check("invalid peer id is 404", r.status === 404);
+
+    r = await request(
+      base, "PUT", "/api/sessions/not-an-id/respond", { action: "accept" }, tokenOne
+    );
+    check("invalid session id is 404", r.status === 404);
+
+    r = await request(
+      base, "PUT", "/api/notifications/not-an-id/read", {}, tokenOne
+    );
+    check("invalid notification id is 404", r.status === 404);
+
+    const inFiveDays = new Date(Date.now() + 5 * 24 * 60 * 60 * 1000).toISOString();
+    r = await request(
+      base,
+      "POST",
+      "/api/sessions",
+      { peerId: "not-an-id", topic: "React", scheduledAt: inFiveDays },
+      tokenOne
+    );
+    check("session with invalid peer id is 404", r.status === 404);
+
+    r = await request(
+      base,
+      "POST",
+      "/api/sessions",
+      {
+        peerId: userTwoId,
+        topic: "React",
+        scheduledAt: inFiveDays,
+        meetingLink: "not-a-link",
+      },
+      tokenOne
+    );
+    check("session with bad meeting link is rejected", r.status === 400);
+
+    r = await request(
+      base,
+      "POST",
+      "/api/sessions",
+      { peerId: userTwoId, topic: "React", scheduledAt: inFiveDays, message: 123 },
+      tokenOne
+    );
+    check("session with non-text message is rejected", r.status === 400);
+
+    // Notification of another user cannot be read, reading twice is fine
+    r = await request(
+      base, "PUT", "/api/notifications/" + notificationId + "/read", {}, tokenOne
+    );
+    check("other user notification is 403", r.status === 403);
+
+    r = await request(
+      base, "PUT", "/api/notifications/" + notificationId + "/read", {}, tokenTwo
+    );
+    check(
+      "mark notification read again is fine",
+      r.status === 200 && r.data.data.isRead === true
+    );
+
+    // Wrong status filter is rejected
+    r = await request(base, "GET", "/api/sessions?status=bogus", null, tokenOne);
+    check("invalid session status filter is rejected", r.status === 400);
+
+    // hasGivenFeedback tells who already gave feedback for a session
+    r = await request(base, "GET", "/api/sessions?status=completed", null, tokenOne);
+    const completedForOne = r.data.data.find((s) => s._id === sessionId);
+    check(
+      "hasGivenFeedback is true after giving feedback",
+      r.status === 200 && completedForOne && completedForOne.hasGivenFeedback === true
+    );
+
+    r = await request(base, "GET", "/api/sessions?status=completed", null, tokenTwo);
+    const completedForTwo = r.data.data.find((s) => s._id === sessionId);
+    check(
+      "hasGivenFeedback is false before giving feedback",
+      r.status === 200 && completedForTwo && completedForTwo.hasGivenFeedback === false
+    );
+
+    check(
+      "sessions list does not return password hash",
+      JSON.stringify(r.data).includes("passwordHash") === false
+    );
+
+    // Overlapping sessions clash: sessions are 45 minutes long
+    const baseTime = Date.now() + 3 * 24 * 60 * 60 * 1000;
+    const at = (minutes) => new Date(baseTime + minutes * 60 * 1000).toISOString();
+
+    r = await request(
+      base,
+      "POST",
+      "/api/sessions",
+      { peerId: userThreeId, topic: "React", scheduledAt: at(0) },
+      tokenOne
+    );
+    check("create session for overlap checks", r.status === 201);
+
+    r = await request(
+      base,
+      "POST",
+      "/api/sessions",
+      { peerId: userTwoId, topic: "DSA", scheduledAt: at(30) },
+      tokenOne
+    );
+    check("overlapping session 30 minutes later is rejected", r.status === 400);
+
+    r = await request(
+      base,
+      "POST",
+      "/api/sessions",
+      { peerId: userThreeId, topic: "DSA", scheduledAt: at(30) },
+      tokenTwo
+    );
+    check("overlapping session for the peer is rejected", r.status === 400);
+
+    r = await request(
+      base,
+      "POST",
+      "/api/sessions",
+      { peerId: userThreeId, topic: "HR", scheduledAt: at(45) },
+      tokenOne
+    );
+    check("session exactly 45 minutes later is allowed", r.status === 201);
+    const after45Id = r.data.data._id;
+    await request(base, "PUT", "/api/sessions/" + after45Id + "/cancel", {}, tokenOne);
+
+    // Rescheduling into an overlapping time is also rejected
+    r = await request(
+      base,
+      "POST",
+      "/api/sessions",
+      { peerId: userTwoId, topic: "JavaScript", scheduledAt: inFiveDays },
+      tokenOne
+    );
+    const moveId = r.data.data._id;
+    r = await request(
+      base,
+      "PUT",
+      "/api/sessions/" + moveId + "/reschedule",
+      { scheduledAt: at(30) },
+      tokenOne
+    );
+    check("reschedule into overlapping time is rejected", r.status === 400);
+    await request(base, "PUT", "/api/sessions/" + moveId + "/cancel", {}, tokenOne);
+
+    // Feedback rating checks and seeded average rating.
+    // Demo user starts with averageRating 4.5 from 4 past sessions.
+    r = await request(base, "POST", "/api/auth/login", {
+      email: "demo@meetconnect.app",
+      password: "demo1234",
+    });
+    const tokenDemo = r.data.data.token;
+    const demoId = r.data.data.user.id;
+
+    const inSixDays = new Date(Date.now() + 6 * 24 * 60 * 60 * 1000).toISOString();
+    r = await request(
+      base,
+      "POST",
+      "/api/sessions",
+      { peerId: demoId, topic: "React", scheduledAt: inSixDays },
+      tokenOne
+    );
+    const demoSessionId = r.data.data._id;
+    await request(
+      base, "PUT", "/api/sessions/" + demoSessionId + "/respond",
+      { action: "accept" }, tokenDemo
+    );
+    r = await request(
+      base, "PUT", "/api/sessions/" + demoSessionId + "/complete", {}, tokenOne
+    );
+    check("complete session with demo user", r.status === 200);
+
+    r = await request(
+      base, "PUT", "/api/sessions/" + demoSessionId + "/complete", {}, tokenOne
+    );
+    check("completing the same session again is rejected", r.status === 400);
+
+    r = await request(
+      base,
+      "POST",
+      "/api/sessions/" + demoSessionId + "/feedback",
+      { rating: 4.5 },
+      tokenOne
+    );
+    check("rating 4.5 is rejected", r.status === 400);
+
+    r = await request(
+      base,
+      "POST",
+      "/api/sessions/" + demoSessionId + "/feedback",
+      { rating: true },
+      tokenOne
+    );
+    check("rating as true/false is rejected", r.status === 400);
+
+    r = await request(
+      base,
+      "POST",
+      "/api/sessions/" + demoSessionId + "/feedback",
+      { rating: 5, strengths: 123 },
+      tokenOne
+    );
+    check("feedback strengths as number is rejected", r.status === 400);
+
+    // Rating sent as text "5" by a form is accepted.
+    // New average: (4.5 x 4 + 5) / 5 = 4.6, totalSessions 4 + 1 = 5
+    r = await request(
+      base,
+      "POST",
+      "/api/sessions/" + demoSessionId + "/feedback",
+      { rating: "5", strengths: "Clear explanations" },
+      tokenOne
+    );
+    check("feedback with rating as text is accepted", r.status === 201);
+
+    r = await request(base, "GET", "/api/users/" + demoId, null, tokenOne);
+    check(
+      "seeded average rating is kept and updated properly",
+      r.status === 200 &&
+        r.data.data.averageRating === 4.6 &&
+        r.data.data.ratingCount === 5 &&
+        r.data.data.totalSessions === 5
+    );
+
+    // AI coach message must be text
+    r = await request(
+      base,
+      "POST",
+      "/api/ai/coach",
+      { topic: "React", mode: "doubt", message: 123 },
+      tokenOne
+    );
+    check("ai coach message as number is rejected", r.status === 400);
+
+    // CORS allows the local frontend and the CLIENT_URL addresses
+    let corsRes = await fetch(base + "/api/health", {
+      headers: { Origin: "http://localhost:5173" },
+    });
+    check(
+      "CORS allows localhost frontend",
+      corsRes.headers.get("access-control-allow-origin") ===
+        "http://localhost:5173"
+    );
+
+    corsRes = await fetch(base + "/api/health", {
+      headers: { Origin: "http://127.0.0.1:5173" },
+    });
+    check(
+      "CORS allows 127.0.0.1 frontend",
+      corsRes.headers.get("access-control-allow-origin") ===
+        "http://127.0.0.1:5173"
+    );
+
+    corsRes = await fetch(base + "/api/health", {
+      headers: { Origin: "https://meetconnect.example.com" },
+    });
+    check(
+      "CORS allows CLIENT_URL frontend",
+      corsRes.headers.get("access-control-allow-origin") ===
+        "https://meetconnect.example.com"
+    );
+
+    // Invalid JSON body gets a JSON 400 reply, not an HTML page
+    const badJsonRes = await fetch(base + "/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{not json",
+    });
+    const badJsonData = await badJsonRes.json();
+    check(
+      "invalid JSON body is rejected with JSON 400",
+      badJsonRes.status === 400 &&
+        badJsonData.success === false &&
+        badJsonData.message === "Invalid request data"
+    );
+
+    // Unknown route is JSON 404
+    r = await request(base, "GET", "/api/unknown-route", null, tokenOne);
+    check(
+      "unknown route is JSON 404",
+      r.status === 404 && r.data.success === false
+    );
+
+    // Security headers are present
+    const headerRes = await fetch(base + "/api/health");
+    check(
+      "security headers are present",
+      headerRes.headers.get("x-content-type-options") === "nosniff" &&
+        headerRes.headers.get("x-frame-options") === "DENY"
+    );
+
+    // Rate limit blocks after many failed login attempts
+    let rateStatus = 0;
+    for (let i = 0; i < 15; i++) {
+      const attempt = await request(base, "POST", "/api/auth/login", {
+        email: "demo@meetconnect.app",
+        password: "wrong-password",
+      });
+      rateStatus = attempt.status;
+      if (rateStatus === 429) break;
+    }
+    check("login rate limit returns 429", rateStatus === 429);
+  } finally {
+    server.close();
+    await mongoose.disconnect();
+    await mongo.stop();
+  }
+
+  console.log("Total: " + passed + " passed, " + failed + " failed");
+  if (failed > 0) process.exit(1);
+}
+
+runTests().catch((error) => {
+  console.log("FAIL - test crashed: " + error.message);
+  process.exit(1);
+});

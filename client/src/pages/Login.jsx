@@ -1,0 +1,93 @@
+import { useState } from "react";
+import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
+import { useAuth } from "../context/AuthContext";
+
+// Simple email format check, same idea as the Register page
+function isValidEmail(email) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+}
+
+function Login() {
+  const { user, loading: authLoading, login } = useAuth();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+
+  // Page the user wanted before login (set by ProtectedRoute), else Find Peers
+  const from =
+    location.state && location.state.from ? location.state.from : "/peers";
+
+  // Already logged in? No need to show the login form again.
+  if (!authLoading && user) {
+    return <Navigate to={from} replace />;
+  }
+
+  async function handleSubmit(e) {
+    e.preventDefault();
+    setError("");
+    const cleanEmail = email.trim();
+    if (!cleanEmail || !password) {
+      setError("Please enter email and password");
+      return;
+    }
+    if (!isValidEmail(cleanEmail)) {
+      setError("Please enter a valid email address");
+      return;
+    }
+    setLoading(true);
+    try {
+      await login(cleanEmail, password);
+      navigate(from, { replace: true });
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <div className="form-box">
+      <h1>Login</h1>
+      <p className="page-intro">Welcome back. Login to continue.</p>
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+      <form onSubmit={handleSubmit} noValidate>
+        <label htmlFor="login-email">Email</label>
+        <input
+          id="login-email"
+          type="email"
+          autoComplete="email"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          placeholder="you@example.com"
+        />
+        <label htmlFor="login-password">Password</label>
+        <input
+          id="login-password"
+          type="password"
+          autoComplete="current-password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          placeholder="Your password"
+        />
+        <button className="btn btn-full" type="submit" disabled={loading}>
+          {loading ? "Logging in..." : "Login"}
+        </button>
+      </form>
+      <p className="demo-hint">
+        Demo login: demo@meetconnect.app / demo1234
+      </p>
+      <p>
+        New here? <Link to="/register">Create an account</Link>
+      </p>
+    </div>
+  );
+}
+
+export default Login;
