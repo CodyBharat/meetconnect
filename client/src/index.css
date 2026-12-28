@@ -108,7 +108,7 @@ textarea:focus-visible {
   text-decoration: none;
   padding: 10px 12px;
   border-radius: 6px;
-  min-height: 40px;
+  min-height: 44px;
   display: inline-flex;
   align-items: center;
 }
@@ -214,6 +214,10 @@ textarea:focus-visible {
   color: #cbd5e1;
   text-decoration: none;
   font-size: 14px;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 2px;
 }
 
 .footer-links a:hover {
@@ -475,7 +479,7 @@ section {
 
 .btn-small {
   padding: 8px 16px;
-  min-height: 40px;
+  min-height: 44px;
   font-size: 14px;
 }
 
@@ -602,7 +606,9 @@ textarea:disabled {
 }
 
 .back-link {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
   margin-bottom: 16px;
   padding: 8px 2px;
   font-weight: bold;
@@ -703,17 +709,41 @@ textarea:disabled {
 
   .header {
     flex-direction: column;
-    align-items: center;
-    padding: 12px 16px;
+    align-items: stretch;
+    padding: 8px 12px;
+    gap: 4px;
   }
 
+  .logo {
+    font-size: 19px;
+    padding: 2px;
+    min-height: 44px;
+  }
+
+  .logo img {
+    width: 34px;
+    height: 34px;
+  }
+
+  /* Compact nav: 3 links per row, each a full 44px tap target */
   .nav {
-    gap: 2px;
-    justify-content: center;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 4px;
+    width: 100%;
   }
 
   .nav a {
-    padding: 10px 8px;
+    padding: 6px 4px;
+    min-height: 44px;
+    font-size: 13px;
+    justify-content: center;
+    text-align: center;
+  }
+
+  .nav .btn {
+    min-height: 44px;
+    width: 100%;
   }
 
   .hero {
@@ -771,14 +801,10 @@ textarea:disabled {
     justify-content: center;
   }
 
-  .nav {
-    width: 100%;
-  }
-
+  /* Greeting hidden on mobile to keep the header compact;
+     the name still shows on the Profile page */
   .nav-user {
-    width: 100%;
-    text-align: center;
-    padding: 4px 0;
+    display: none;
   }
 
   .nav .btn {
@@ -804,9 +830,9 @@ textarea:disabled {
     max-width: 100%;
   }
 
-  .nav a {
-    text-align: center;
+  .footer-links a {
     justify-content: center;
+    min-width: 120px;
   }
 }
 
@@ -826,11 +852,30 @@ textarea:disabled {
   }
 
   .nav a {
-    padding: 8px 7px;
-    font-size: 14px;
+    padding: 6px 2px;
+    font-size: 12px;
+    min-height: 44px;
   }
 
   .container {
     padding: 18px 12px 36px;
   }
+}
+
+/* Matched skill / interest chip on Find Peers */
+.tag-matched {
+  background: var(--blue);
+  color: #ffffff;
+  font-weight: bold;
+}
+
+.tag-interest {
+  background: var(--blue-light);
+  color: var(--navy);
+}
+
+/* Headline wraps on small screens instead of clipping */
+.headline-input {
+  resize: vertical;
+  overflow-wrap: break-word;
 }

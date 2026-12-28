@@ -10,6 +10,7 @@ const { MongoMemoryServer } = require("mongodb-memory-server");
 const app = require("./app");
 const seedData = require("./seed");
 const calculateMatchScore = require("./utils/matchScore");
+const Session = require("./models/Session");
 
 let passed = 0;
 let failed = 0;
@@ -193,6 +194,24 @@ async function runTests() {
     r = await request(base, "GET", "/api/sessions?status=accepted", null, tokenOne);
     check("sessions filter by status", r.status === 200 && r.data.data.length === 1);
 
+    // A future session cannot be completed early
+    r = await request(
+      base,
+      "PUT",
+      "/api/sessions/" + sessionId + "/complete",
+      {},
+      tokenOne
+    );
+    check(
+      "future session cannot be completed early",
+      r.status === 400 && r.data.message.includes("not happened yet")
+    );
+
+    // Move the session time to the past, like real life after it happens
+    await Session.updateOne(
+      { _id: sessionId },
+      { scheduledAt: new Date(Date.now() - 60 * 60 * 1000) }
+    );
     r = await request(
       base,
       "PUT",
@@ -312,6 +331,32 @@ async function runTests() {
       tokenOne
     );
     check("ai coach feedback without message is rejected", r.status === 400);
+
+    r = await request(
+      base,
+      "POST",
+      "/api/ai/coach",
+      {
+        topic: "React",
+        mode: "feedback",
+        question: "What is the difference between state and props?",
+        message: "State is inside a component, props come from parent.",
+      },
+      tokenOne
+    );
+    check(
+      "ai coach feedback with question context works",
+      r.status === 200 && r.data.data.reply && r.data.data.mode === "demo"
+    );
+
+    r = await request(
+      base,
+      "POST",
+      "/api/ai/coach",
+      { topic: "React", mode: "feedback", question: 123, message: "Answer" },
+      tokenOne
+    );
+    check("ai coach question as number is rejected", r.status === 400);
 
     // ---------- Extra checks for validation and bug fixes ----------
 
@@ -649,6 +694,10 @@ async function runTests() {
     await request(
       base, "PUT", "/api/sessions/" + demoSessionId + "/respond",
       { action: "accept" }, tokenDemo
+    );
+    await Session.updateOne(
+      { _id: demoSessionId },
+      { scheduledAt: new Date(Date.now() - 60 * 60 * 1000) }
     );
     r = await request(
       base, "PUT", "/api/sessions/" + demoSessionId + "/complete", {}, tokenOne

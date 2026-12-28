@@ -191,8 +191,10 @@ function Profile() {
           onChange={(e) => setName(e.target.value)}
         />
         <label htmlFor="profile-headline">Headline</label>
-        <input
+        <textarea
           id="profile-headline"
+          className="headline-input"
+          rows="2"
           value={headline}
           onChange={(e) => setHeadline(e.target.value)}
           placeholder="Full stack student"

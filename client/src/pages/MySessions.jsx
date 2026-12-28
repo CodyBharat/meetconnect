@@ -21,6 +21,8 @@ function MySessions() {
   const [busyId, setBusyId] = useState("");
   // Sessions where feedback was just sent from this page
   const [feedbackSent, setFeedbackSent] = useState({});
+  // Feedback error for each session, shown inside its own feedback box
+  const [feedbackErrors, setFeedbackErrors] = useState({});
 
   const loadSessions = useCallback(async () => {
     try {
@@ -37,13 +39,22 @@ function MySessions() {
     loadSessions();
   }, [loadSessions]);
 
-  async function doAction(sessionId, path, body, successText) {
+  async function doAction(sessionId, path, body, successText, nextStatus) {
     if (busyId) return;
     setError("");
     setMessage("");
     setBusyId(sessionId);
     try {
       await api.put(path, body);
+      // Update this card at once, so it moves to the right list
+      // without waiting for a page reload
+      if (nextStatus) {
+        setSessions((old) =>
+          old.map((item) =>
+            item._id === sessionId ? { ...item, status: nextStatus } : item
+          )
+        );
+      }
       setMessage(successText);
       await loadSessions();
       notifyHeader();
@@ -77,10 +88,13 @@ function MySessions() {
   async function sendFeedback(sessionId) {
     if (busyId) return;
     const data = feedback[sessionId] || {};
-    setError("");
+    setFeedbackErrors((old) => ({ ...old, [sessionId]: "" }));
     setMessage("");
     if (!data.rating) {
-      setError("Please select a rating");
+      setFeedbackErrors((old) => ({
+        ...old,
+        [sessionId]: "Please select a rating",
+      }));
       return;
     }
     setBusyId("feedback-" + sessionId);
@@ -95,7 +109,7 @@ function MySessions() {
       setMessage("Feedback sent. Thank you!");
       notifyHeader();
     } catch (err) {
-      setError(err.message);
+      setFeedbackErrors((old) => ({ ...old, [sessionId]: err.message }));
     } finally {
       setBusyId("");
     }
@@ -140,6 +154,7 @@ function MySessions() {
     // older responses, so also remember feedback sent from this page.
     const alreadyGaveFeedback =
       session.hasGivenFeedback === true || feedbackSent[session._id];
+    const isFuture = new Date(session.scheduledAt) > new Date();
 
     return (
       <div className="card" key={session._id}>
@@ -180,7 +195,8 @@ function MySessions() {
                     session._id,
                     "/sessions/" + session._id + "/respond",
                     { action: "accept" },
-                    "Session accepted"
+                    "Session accepted",
+                    "accepted"
                   )
                 }
               >
@@ -195,7 +211,8 @@ function MySessions() {
                     session._id,
                     "/sessions/" + session._id + "/respond",
                     { action: "decline" },
-                    "Session declined"
+                    "Session declined",
+                    "declined"
                   )
                 }
               >
@@ -208,13 +225,14 @@ function MySessions() {
             <button
               className="btn btn-small"
               type="button"
-              disabled={busy}
+              disabled={busy || isFuture}
               onClick={() =>
                 doAction(
                   session._id,
                   "/sessions/" + session._id + "/complete",
                   {},
-                  "Session marked completed"
+                  "Session marked completed",
+                  "completed"
                 )
               }
             >
@@ -233,7 +251,8 @@ function MySessions() {
                   session._id,
                   "/sessions/" + session._id + "/cancel",
                   {},
-                  "Session cancelled"
+                  "Session cancelled",
+                  "cancelled"
                 )
               }
             >
@@ -241,6 +260,12 @@ function MySessions() {
             </button>
           )}
         </div>
+
+        {session.status === "accepted" && isFuture && (
+          <p className="muted">
+            You can mark this completed after the session time.
+          </p>
+        )}
 
         {(session.status === "requested" ||
           session.status === "accepted") && (
@@ -275,13 +300,22 @@ function MySessions() {
           ) : (
             <div className="feedback-box">
               <h4>Give feedback to {otherName}</h4>
+              {feedbackErrors[session._id] && (
+                <p className="error" role="alert">
+                  {feedbackErrors[session._id]}
+                </p>
+              )}
               <label htmlFor={"rating-" + session._id}>Rating (1 to 5)</label>
               <select
                 id={"rating-" + session._id}
                 value={fb.rating || ""}
-                onChange={(e) =>
-                  updateFeedback(session._id, "rating", e.target.value)
-                }
+                onChange={(e) => {
+                  updateFeedback(session._id, "rating", e.target.value);
+                  setFeedbackErrors((old) => ({
+                    ...old,
+                    [session._id]: "",
+                  }));
+                }}
               >
                 <option value="">Select rating</option>
                 <option value="1">1</option>

@@ -15,7 +15,7 @@ import NotFound from "./pages/NotFound";
 import { useAuth } from "./context/AuthContext";
 
 function App() {
-  const { user } = useAuth();
+  const { user, loading } = useAuth();
   return (
     <div className="app-shell">
       <Header />
@@ -103,7 +103,9 @@ function App() {
           </div>
           <div className="footer-links">
             <h3>Account</h3>
-            {user ? (
+            {loading && !user ? (
+              <span>Loading...</span>
+            ) : user ? (
               <>
                 <Link to="/sessions">My Sessions</Link>
                 <Link to="/profile">Profile</Link>

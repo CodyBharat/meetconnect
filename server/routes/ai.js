@@ -50,8 +50,20 @@ const demoTips = {
     "Tip: start with the main features, then draw boxes for frontend, backend and database.",
 };
 
+// Remove markdown marks so the reply shows as clean plain text
+function cleanReply(text) {
+  return String(text || "")
+    .replace(/```[a-zA-Z]*\n?/g, "")
+    .replace(/```/g, "")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/__([^_]+)__/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/^#{1,6}\s+/gm, "")
+    .trim();
+}
+
 // Ask Google Gemini for a reply. Key goes in a header, never in the URL.
-async function askGemini(topic, mode, message) {
+async function askGemini(topic, mode, message, question) {
   const model = process.env.GEMINI_MODEL || "gemini-3.8-flash";
   const url =
     "https://generativelanguage.googleapis.com/v1beta/models/" +
@@ -67,8 +79,11 @@ async function askGemini(topic, mode, message) {
     task =
       "Check my " +
       topic +
-      " interview answer. Tell me what is good and one thing to improve: " +
-      message;
+      " interview answer. The question was: " +
+      (question || "not given") +
+      ". My answer is: " +
+      message +
+      ". Tell me what is good and one thing to improve.";
   }
 
   const prompt =
@@ -111,7 +126,7 @@ async function askGemini(topic, mode, message) {
     if (!reply) {
       throw new Error("Empty reply from Gemini");
     }
-    return reply.trim();
+    return cleanReply(reply);
   } finally {
     clearTimeout(timer);
   }
@@ -128,6 +143,17 @@ router.post("/coach", auth, async (req, res) => {
       .json({ success: false, message: "Message should be text" });
   }
   const message = (body.message || "").trim();
+  if (body.question !== undefined && typeof body.question !== "string") {
+    return res
+      .status(400)
+      .json({ success: false, message: "Question should be text" });
+  }
+  const question = (body.question || "").trim();
+  if (question.length > 1000) {
+    return res
+      .status(400)
+      .json({ success: false, message: "Question is too long" });
+  }
 
   if (!topics.includes(topic)) {
     return res
@@ -166,7 +192,7 @@ router.post("/coach", auth, async (req, res) => {
 
   // API key is added: ask Gemini.
   try {
-    const reply = await askGemini(topic, mode, message);
+    const reply = await askGemini(topic, mode, message, question);
     return res.json({ success: true, data: { reply, mode: "ai" } });
   } catch (error) {
     return res.status(502).json({

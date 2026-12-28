@@ -9,6 +9,8 @@ function FindPeers() {
   const [interest, setInterest] = useState("");
   const [experience, setExperience] = useState("");
   const [loading, setLoading] = useState(true);
+  // Filters that were actually applied, for showing the match reason
+  const [applied, setApplied] = useState({ skill: "", interest: "" });
   const [error, setError] = useState("");
 
   // filters is passed in, so Clear Filters can load with empty values
@@ -26,6 +28,10 @@ function FindPeers() {
     try {
       const res = await api.get("/users/peers?" + params.toString());
       setPeers(res.data);
+      setApplied({
+        skill: filters.skill.trim(),
+        interest: filters.interest.trim(),
+      });
     } catch (err) {
       setError(err.message);
     } finally {
@@ -156,11 +162,40 @@ function FindPeers() {
               </p>
               <p className="tags">
                 {(peer.skills || []).map((item, index) => (
-                  <span className="tag" key={item + "-" + index}>
+                  <span
+                    className={
+                      applied.skill &&
+                      item.toLowerCase() === applied.skill.toLowerCase()
+                        ? "tag tag-matched"
+                        : "tag"
+                    }
+                    key={item + "-" + index}
+                  >
+                    {item}
+                  </span>
+                ))}
+                {(peer.interests || []).map((item, index) => (
+                  <span
+                    className={
+                      applied.interest &&
+                      item.toLowerCase() === applied.interest.toLowerCase()
+                        ? "tag tag-matched"
+                        : "tag tag-interest"
+                    }
+                    key={"interest-" + item + "-" + index}
+                  >
                     {item}
                   </span>
                 ))}
               </p>
+              {(applied.skill || applied.interest) && (
+                <p className="muted">
+                  Matched
+                  {applied.skill ? " skill: " + applied.skill : ""}
+                  {applied.skill && applied.interest ? " |" : ""}
+                  {applied.interest ? " interest: " + applied.interest : ""}
+                </p>
+              )}
               <Link className="btn btn-small" to={"/peers/" + peer.id}>
                 View Profile
               </Link>

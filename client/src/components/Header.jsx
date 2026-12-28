@@ -4,7 +4,7 @@ import { useAuth } from "../context/AuthContext";
 import { api } from "../services/api";
 
 function Header() {
-  const { user, logout } = useAuth();
+  const { user, loading, logout } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [unread, setUnread] = useState(0);
@@ -64,7 +64,11 @@ function Header() {
         <NavLink to="/" end>
           Home
         </NavLink>
-        {user ? (
+        {loading && !user ? (
+          <span className="nav-user" aria-hidden="true">
+            Loading...
+          </span>
+        ) : user ? (
           <>
             <NavLink to="/peers">Find Peers</NavLink>
             <NavLink to="/sessions">My Sessions</NavLink>

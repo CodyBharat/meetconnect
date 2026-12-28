@@ -1,12 +1,25 @@
 import { useState } from "react";
 import { api } from "../services/api";
 
+// Remove markdown marks so coach replies show as clean plain text
+function cleanText(text) {
+  return String(text || "")
+    .replace(/```[a-zA-Z]*\n?/g, "")
+    .replace(/```/g, "")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/__([^_]+)__/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/^#{1,6}\s+/gm, "")
+    .trim();
+}
+
 // AI Interview Coach page.
 // User picks a topic and mode, backend sends the reply.
 function AiCoach() {
   const [topic, setTopic] = useState("React");
   const [mode, setMode] = useState("question");
   const [message, setMessage] = useState("");
+  const [question, setQuestion] = useState("");
   const [chat, setChat] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -19,11 +32,17 @@ function AiCoach() {
       setError("Please write your message first.");
       return;
     }
+    if (mode === "feedback" && !question.trim()) {
+      setError("Please write the question also, so the coach can check properly.");
+      return;
+    }
 
     const userText =
       mode === "question"
         ? "Give me a " + topic + " practice question"
-        : message.trim();
+        : mode === "feedback"
+          ? "Question: " + question.trim() + "\nMy answer: " + message.trim()
+          : message.trim();
 
     // Functional update, so we never append to an old copy of the chat
     setChat((old) => [...old, { from: "user", text: userText }]);
@@ -34,12 +53,18 @@ function AiCoach() {
         topic,
         mode,
         message: message.trim(),
+        question: mode === "feedback" ? question.trim() : "",
       });
       setChat((old) => [
         ...old,
-        { from: "coach", text: res.data.reply, replyMode: res.data.mode },
+        {
+          from: "coach",
+          text: cleanText(res.data.reply),
+          replyMode: res.data.mode,
+        },
       ]);
       setMessage("");
+      setQuestion("");
     } catch (err) {
       // The user's message stays in the chat; only the reply failed.
       setError(err.message);
@@ -73,8 +98,8 @@ function AiCoach() {
                 explanation.
               </li>
               <li>
-                <strong>Check my answer</strong> — write your answer and
-                get feedback on it.
+                <strong>Check my answer</strong> — write the question and
+                your answer, and get feedback on it.
               </li>
             </ul>
           </div>
@@ -127,6 +152,20 @@ function AiCoach() {
           <option value="doubt">Ask a doubt</option>
           <option value="feedback">Check my answer</option>
         </select>
+
+        {mode === "feedback" && (
+          <>
+            <label htmlFor="coach-question">Interview question</label>
+            <textarea
+              id="coach-question"
+              rows="2"
+              value={question}
+              onChange={(e) => setQuestion(e.target.value)}
+              maxLength={1000}
+              placeholder="Write the interview question here"
+            />
+          </>
+        )}
 
         {mode !== "question" && (
           <>

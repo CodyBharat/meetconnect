@@ -389,11 +389,22 @@ router.put("/:id/complete", auth, async (req, res) => {
         .status(403)
         .json({ success: false, message: "Not allowed" });
     }
+    // A session cannot be completed before its scheduled time
+    if (
+      session.status === "accepted" &&
+      new Date(session.scheduledAt) > new Date()
+    ) {
+      return res.status(400).json({
+        success: false,
+        message:
+          "This session has not happened yet. You can mark it completed after the session time.",
+      });
+    }
     // Change accepted -> completed in one step. If complete is called
     // twice at the same time, only the first call gets the session,
     // so totalSessions is counted exactly once.
     const completed = await Session.findOneAndUpdate(
-      { _id: session._id, status: "accepted" },
+      { _id: session._id, status: "accepted", scheduledAt: { $lte: new Date() } },
       { status: "completed" },
       { new: true }
     );
