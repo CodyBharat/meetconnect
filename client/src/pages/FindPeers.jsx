@@ -136,6 +136,10 @@ function FindPeers() {
           </button>
         </div>
       ) : (
+        <>
+        <p className="muted">
+          {peers.length} {peers.length === 1 ? "peer" : "peers"} found
+        </p>
         <div className="grid">
           {peers.map((peer) => (
             <div className="card" key={peer.id}>
@@ -163,6 +167,7 @@ function FindPeers() {
             </div>
           ))}
         </div>
+        </>
       )}
     </div>
   );
