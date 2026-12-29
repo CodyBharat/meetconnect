@@ -30,8 +30,12 @@ function Home() {
         const upcoming = res.data
           .filter(
             (s) =>
-              (s.status === "accepted" || s.status === "requested") &&
-              new Date(s.scheduledAt) > windowStart
+              // Accepted: keep the 60-minute late-join window.
+              // Requested: only while its time is still future,
+              // otherwise it is expired, not upcoming.
+              (s.status === "accepted" &&
+                new Date(s.scheduledAt) > windowStart) ||
+              (s.status === "requested" && new Date(s.scheduledAt) > now)
           )
           .sort((a, b) => {
             const aJoin = joinState(a.scheduledAt, now).canJoin ? 0 : 1;

@@ -2,6 +2,21 @@ import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../services/api";
 
+// Remove repeated tags (case-insensitive). A word that is already
+// shown as a skill, for example "System Design", is not shown
+// again as an interest on the same card.
+function uniqueTags(list, exclude = []) {
+  const seen = new Set(exclude.map((item) => String(item).toLowerCase()));
+  const result = [];
+  (list || []).forEach((item) => {
+    const key = String(item).trim().toLowerCase();
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    result.push(item);
+  });
+  return result;
+}
+
 function FindPeers() {
   const [peers, setPeers] = useState([]);
   const [search, setSearch] = useState("");
@@ -176,7 +191,7 @@ function FindPeers() {
                   : "No rating yet"}
               </p>
               <p className="tags">
-                {(peer.skills || []).map((item, index) => (
+                {uniqueTags(peer.skills).map((item, index) => (
                   <span
                     className={
                       (applied.skill &&
@@ -193,7 +208,7 @@ function FindPeers() {
                     {item}
                   </span>
                 ))}
-                {(peer.interests || []).map((item, index) => (
+                {uniqueTags(peer.interests, peer.skills || []).map((item, index) => (
                   <span
                     className={
                       (applied.interest &&

@@ -832,6 +832,20 @@ async function runTests() {
     check("list my meetings", r.status === 200 && r.data.data.some((m) => m.code === meetingCode));
     r = await request(base, "GET", "/api/meetings/" + meetingCode);
     check("guest can read meeting by code", r.status === 200 && r.data.data.title === "DSA practice room");
+    check("fresh instant meeting is not expired", r.data.data.expired === false);
+
+    // Instant meeting older than 2 hours is expired, not Open forever
+    // Raw driver update: Mongoose keeps createdAt immutable, and
+    // this test needs an old meeting without waiting 2 hours.
+    await Meeting.collection.updateOne(
+      { code: meetingCode },
+      { $set: { createdAt: new Date(Date.now() - 3 * 60 * 60 * 1000) } }
+    );
+    r = await request(base, "GET", "/api/meetings/" + meetingCode);
+    check("old instant meeting is expired", r.status === 200 && r.data.data.expired === true);
+    r = await request(base, "GET", "/api/meetings/mine", null, tokenOne);
+    const listedOld = r.data.data.find((m) => m.code === meetingCode);
+    check("my meetings marks old instant meeting expired", !!listedOld && listedOld.expired === true);
     r = await request(base, "GET", "/api/meetings/ZZZ-ZZZ");
     check("unknown meeting code is 404", r.status === 404);
     r = await request(base, "POST", "/api/meetings", { title: "No login room" });
@@ -953,6 +967,59 @@ async function runTests() {
     check("cancel accepted session", r.status === 200);
     r = await request(base, "GET", "/api/meetings/" + roomCode);
     check("cancel ends live room", r.status === 200 && !!r.data.data.endedAt);
+
+    // A requested session whose time passed cannot be accepted
+    const staleAt = new Date(Date.now() + 20 * 60 * 1000).toISOString();
+    r = await request(base, "POST", "/api/sessions", {
+      peerId: userTwoId,
+      topic: "DSA",
+      scheduledAt: staleAt,
+      message: "Stale request test",
+    }, tokenOne);
+    check("create stale-test session", r.status === 201);
+    const staleSessionId = r.data.data._id;
+    await Session.updateOne(
+      { _id: staleSessionId },
+      { scheduledAt: new Date(Date.now() - 60 * 60 * 1000) }
+    );
+    r = await request(
+      base,
+      "PUT",
+      "/api/sessions/" + staleSessionId + "/respond",
+      { action: "accept" },
+      tokenTwo
+    );
+    check("past requested session cannot be accepted", r.status === 400);
+
+    // Accepted session long past its join window: room is closed
+    const pastAt = new Date(Date.now() + 25 * 60 * 1000).toISOString();
+    r = await request(base, "POST", "/api/sessions", {
+      peerId: userTwoId,
+      topic: "JavaScript",
+      scheduledAt: pastAt,
+      message: "Past accepted test",
+    }, tokenOne);
+    const pastSessionId = r.data.data._id;
+    r = await request(
+      base,
+      "PUT",
+      "/api/sessions/" + pastSessionId + "/respond",
+      { action: "accept" },
+      tokenTwo
+    );
+    check("accept past-test session while future", r.status === 200);
+    await Session.updateOne(
+      { _id: pastSessionId },
+      { scheduledAt: new Date(Date.now() - 2 * 60 * 60 * 1000) }
+    );
+    r = await request(
+      base,
+      "POST",
+      "/api/sessions/" + pastSessionId + "/meeting-room",
+      {},
+      tokenOne
+    );
+    check("past accepted session join window is closed", r.status === 410);
 
     // Rate limit blocks after many failed login attempts
     let rateStatus = 0;

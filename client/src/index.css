@@ -1142,8 +1142,16 @@ textarea:disabled {
 .prejoin-toggles { display: flex; gap: 12px; flex-wrap: wrap; margin: 16px 0 4px; }
 .prejoin-toggles .btn { min-height: 48px; flex: 1 1 180px; }
 .prejoin-toggles .btn[aria-pressed="true"] { background: var(--success); border-color: var(--success); color: #ffffff; }
-/* "Joining..." stays dark green with white text, never pale grey */
-.btn-join:disabled { background: #14532d; border-color: #14532d; color: #ffffff; opacity: 1; cursor: wait; }
+/* Disabled buttons always look disabled: grey, never bright green.
+   Only the short "Joining..." state keeps dark-green contrast,
+   through its own class, so ended/expired/not-found Join buttons
+   can never look clickable. */
+.btn-join:disabled { background: var(--grey-bg); border-color: var(--border); color: var(--muted); opacity: 1; cursor: not-allowed; }
+.btn-join.btn-joining:disabled { background: #14532d; border-color: #14532d; color: #ffffff; cursor: wait; }
+.btn:disabled:hover { background: var(--grey-bg); border-color: var(--border); color: var(--muted); }
+.prejoin-preview { margin: 12px 0; }
+.prejoin-preview video { width: 100%; max-width: 420px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 10px; background: #14213d; display: block; }
+.prejoin-preview .hint { margin-top: 6px; }
 /* Desktop header: one row, no wrapped second row with a gap */
 @media (min-width: 701px) {
   .header { flex-wrap: nowrap; gap: 16px; padding: 10px 24px; }
@@ -1275,5 +1283,40 @@ textarea:disabled {
   .chat-form,
   .code-output {
     scroll-margin-bottom: calc(104px + env(safe-area-inset-bottom));
+  }
+}
+
+/* Final local-test fixes: in-page End confirmation + mobile footer clearance */
+.end-confirm {
+  margin-top: 14px;
+  padding: 16px;
+  border: 2px solid #b91c1c;
+  border-radius: 12px;
+  background: #fef2f2;
+  color: #7f1d1d;
+}
+.end-confirm h4 { margin: 0 0 6px; font-size: 17px; }
+.end-confirm p { margin: 0 0 12px; line-height: 1.5; }
+.end-confirm-actions { gap: 12px; }
+.end-confirm-actions .btn { min-height: 52px; flex: 1 1 150px; }
+
+@media (max-width: 820px) {
+  /* The fixed one-row call bar is about 68px plus the phone safe
+     area. Reserve well over twice that at the page end and after
+     the footer, so the footer heading, links and credit line can
+     all scroll fully above the bar instead of sitting under it. */
+  .room-page { padding-bottom: calc(148px + env(safe-area-inset-bottom)); }
+  .host-controls,
+  .meeting-side,
+  .chat-form,
+  .code-output,
+  .end-confirm {
+    scroll-margin-bottom: calc(148px + env(safe-area-inset-bottom));
+  }
+  .app-shell:has(.room-page) .footer {
+    padding-bottom: calc(148px + env(safe-area-inset-bottom));
+  }
+  html:has(.room-page) {
+    scroll-padding-bottom: calc(148px + env(safe-area-inset-bottom));
   }
 }

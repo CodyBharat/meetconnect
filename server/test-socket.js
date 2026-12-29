@@ -9,6 +9,7 @@ const { MongoMemoryServer } = require("mongodb-memory-server");
 const app = require("./app");
 const initSocket = require("./socket");
 const seedData = require("./seed");
+const Meeting = require("./models/Meeting");
 
 // socket.io-client is a frontend dependency; reuse it from client folder
 let ioClient;
@@ -192,6 +193,47 @@ async function runTests() {
     check(
       "ended meeting socket Join is blocked",
       /ended/i.test(lateErrorMessage)
+    );
+
+    // Instant meeting older than 2 hours: socket Join is expired
+    // Raw driver update for createdAt (Mongoose keeps it immutable)
+    await Meeting.collection.updateOne(
+      { code },
+      {
+        $set: {
+          endedAt: null,
+          scheduledAt: null,
+          createdAt: new Date(Date.now() - 3 * 60 * 60 * 1000),
+        },
+      }
+    );
+    const expiredGuest = connect();
+    await waitFor(expiredGuest, "connect");
+    const expiredError = waitFor(expiredGuest, "join-error");
+    expiredGuest.emit("join-meeting", { code, name: "Expired Guest", token: null });
+    const expiredMessage = await expiredError;
+    check(
+      "expired instant meeting socket Join is blocked",
+      /expired/i.test(expiredMessage)
+    );
+
+    // Scheduled meeting past its 60-minute window: socket Join closed
+    await Meeting.updateOne(
+      { code },
+      {
+        endedAt: null,
+        scheduledAt: new Date(Date.now() - 2 * 60 * 60 * 1000),
+        createdAt: new Date(),
+      }
+    );
+    const closedGuest = connect();
+    await waitFor(closedGuest, "connect");
+    const closedError = waitFor(closedGuest, "join-error");
+    closedGuest.emit("join-meeting", { code, name: "Closed Guest", token: null });
+    const closedMessage = await closedError;
+    check(
+      "scheduled meeting past join window socket Join is blocked",
+      /closed/i.test(closedMessage)
     );
 
   } finally {

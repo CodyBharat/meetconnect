@@ -60,7 +60,9 @@ function JoinNowButton({ session, showLabel = true }) {
         </button>
       ) : state.canJoin ? (
         <button
-          className="btn btn-small btn-join"
+          className={
+            joining ? "btn btn-small btn-join btn-joining" : "btn btn-small btn-join"
+          }
           type="button"
           disabled={joining}
           onClick={handleJoin}
@@ -71,7 +73,11 @@ function JoinNowButton({ session, showLabel = true }) {
         <button className="btn btn-small" type="button" disabled>
           Join opens 15 min before
         </button>
-      ) : null}
+      ) : (
+        <button className="btn btn-small" type="button" disabled>
+          Join window closed
+        </button>
+      )}
       {showLabel && (
         <span
           className={

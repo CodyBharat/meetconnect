@@ -28,8 +28,11 @@ function AiCoach() {
   const sendingRef = useRef(false);
   const [error, setError] = useState("");
 
-  async function handleSend(e) {
-    e.preventDefault();
+  // Only this function sends an AI request, and it runs only from
+  // the Send button click below. Changing topic/mode, pressing
+  // Enter in a field, or any form submit can never send by itself,
+  // so AI quota is never used by surprise.
+  async function handleSend() {
     if (sendingRef.current) return;
     setError("");
 
@@ -135,9 +138,13 @@ function AiCoach() {
         {loading && <p className="muted">AI Coach is thinking...</p>}
       </div>
 
-      {/* noValidate: validation runs only in handleSend, on Send,
-          never while the user is still picking a topic/mode */}
-      <form className="card" onSubmit={handleSend} noValidate>
+      {/* The form never submits by itself: onSubmit only stops the
+          browser reload. Sending happens only from the Send button. */}
+      <form
+        className="card"
+        noValidate
+        onSubmit={(e) => e.preventDefault()}
+      >
         <label htmlFor="coach-topic">Topic</label>
         <select
           id="coach-topic"
@@ -147,6 +154,7 @@ function AiCoach() {
             setTopic(e.target.value);
             setError("");
           }}
+          onKeyDown={(e) => { if (e.key === "Enter") e.preventDefault(); }}
         >
           <option>DSA</option>
           <option>React</option>
@@ -161,9 +169,14 @@ function AiCoach() {
           disabled={loading}
           value={mode}
           onChange={(e) => {
+            // Mode change only changes the form. It clears the old
+            // validation message and typed text, and never sends.
             setMode(e.target.value);
             setError("");
+            setMessage("");
+            setQuestion("");
           }}
+          onKeyDown={(e) => { if (e.key === "Enter") e.preventDefault(); }}
         >
           <option value="question">Practice question</option>
           <option value="doubt">Ask a doubt</option>
@@ -219,7 +232,12 @@ function AiCoach() {
             {error}
           </p>
         )}
-        <button className="btn btn-full" type="submit" disabled={loading}>
+        <button
+          className="btn btn-full"
+          type="button"
+          disabled={loading}
+          onClick={handleSend}
+        >
           {loading ? "Sending..." : "Send"}
         </button>
       </form>

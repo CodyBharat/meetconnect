@@ -8,6 +8,18 @@ const User = require("../models/User");
 // available until 60 minutes after it, so a late user can still join.
 const JOIN_EARLY_MINUTES = 15;
 const JOIN_LATE_MINUTES = 60;
+// An instant meeting link works for 2 hours from creation, then it
+// is expired. Scheduled meetings and peer-session rooms use their
+// scheduled time window instead, so they never expire this way.
+const INSTANT_MEETING_HOURS = 2;
+
+function isMeetingExpired(meeting, now = new Date()) {
+  if (!meeting || meeting.scheduledAt || meeting.session) return false;
+  if (meeting.endedAt) return false;
+  if (!meeting.createdAt) return false;
+  const ageMs = now.getTime() - new Date(meeting.createdAt).getTime();
+  return ageMs > INSTANT_MEETING_HOURS * 60 * 60 * 1000;
+}
 
 function makeCode() {
   // Easy to read aloud, for example K7P-4QX
@@ -28,6 +40,7 @@ function publicMeeting(meeting) {
     sessionId: meeting.session ? String(meeting.session) : null,
     isLocked: meeting.isLocked,
     endedAt: meeting.endedAt,
+    expired: isMeetingExpired(meeting),
     createdAt: meeting.createdAt,
   };
 }
@@ -186,6 +199,8 @@ async function ensureReminders(userId) {
 module.exports = {
   JOIN_EARLY_MINUTES,
   JOIN_LATE_MINUTES,
+  INSTANT_MEETING_HOURS,
+  isMeetingExpired,
   makeCode,
   publicMeeting,
   createRoom,

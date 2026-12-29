@@ -3,7 +3,11 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { io } from "socket.io-client";
 import { api, SOCKET_URL } from "../services/api";
 import { useAuth } from "../context/AuthContext";
-import { joinState, friendlyDateTime } from "../utils/meetingTime";
+import {
+  joinState,
+  friendlyDateTime,
+  isInstantMeetingExpired,
+} from "../utils/meetingTime";
 
 const LANGUAGES = ["javascript", "python", "java", "cpp", "html"];
 const STARTERS = {
@@ -62,6 +66,14 @@ function MeetingRoom() {
   const [language, setLanguage] = useState("javascript");
   const [output, setOutput] = useState("");
   const [tab, setTab] = useState("chat");
+  // True from the first Leave tap, so Leave shows "Leaving..." and
+  // cannot be tapped again while the room closes.
+  const [leaving, setLeaving] = useState(false);
+  // In-page End confirmation. A native confirm() dialog can be
+  // auto-dismissed by some browsers/automation, so the host gets
+  // clear Cancel / End for all buttons inside the page instead.
+  const [showEndConfirm, setShowEndConfirm] = useState(false);
+  const [ending, setEnding] = useState(false);
 
   const socketRef = useRef(null);
   const peersRef = useRef({}); // socketId -> RTCPeerConnection
@@ -70,7 +82,35 @@ function MeetingRoom() {
   const codeTimerRef = useRef(null);
   const joinTimerRef = useRef(null);
   const joinedRef = useRef(false);
+  const leavingRef = useRef(false);
   const errorRef = useRef(null);
+  const previewRef = useRef(null);
+
+  // Show the pre-join camera preview as soon as the camera stream
+  // exists, so the user can check framing before joining.
+  useEffect(() => {
+    if (previewRef.current && localStream) {
+      previewRef.current.srcObject = localStream;
+    }
+  }, [localStream, cameraOn, joined]);
+
+  // If the meeting turns out ended/expired/not found while the
+  // preview is on, stop the camera and mic straight away.
+  useEffect(() => {
+    if (joined) return;
+    const unusable =
+      meetingEnded ||
+      (meeting && (meeting.endedAt || isInstantMeetingExpired(meeting))) ||
+      (!loadingMeeting && loadError);
+    if (unusable && localStreamRef.current) {
+      localStreamRef.current.getTracks().forEach((t) => t.stop());
+      localStreamRef.current = null;
+      setLocalStream(null);
+      setCameraOn(false);
+      setMicOn(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [meeting, meetingEnded, loadError, loadingMeeting, joined]);
 
   useEffect(() => {
     setLoadingMeeting(true);
@@ -120,22 +160,50 @@ function MeetingRoom() {
   // The lobby then shows "Meeting ended" with Join/Copy disabled in
   // the same render, instead of looking joinable until a reload.
   function markMeetingEnded() {
+    setShowEndConfirm(false);
+    setEnding(false);
     setMeetingEnded(true);
     setMeeting((old) =>
       old ? { ...old, endedAt: old.endedAt || new Date().toISOString() } : old
     );
   }
 
-  // Joining failed: stop waiting, release camera, allow a fresh try
-  function failJoin(message) {
+  // Stop and remove tracks of one kind ("video" or "audio").
+  // Used when a pre-join toggle goes off, so the camera light and
+  // microphone really turn off, not only hide.
+  function stopLocalTracks(kind) {
+    if (!localStreamRef.current) return;
+    localStreamRef.current
+      .getTracks()
+      .filter((t) => !kind || t.kind === kind)
+      .forEach((t) => {
+        t.stop();
+        localStreamRef.current.removeTrack(t);
+      });
+    const remaining = localStreamRef.current.getTracks();
+    if (remaining.length === 0) {
+      localStreamRef.current = null;
+      setLocalStream(null);
+    } else {
+      // New stream object so React and the preview video update
+      localStreamRef.current = new MediaStream(remaining);
+      setLocalStream(localStreamRef.current);
+    }
+  }
+
+  // Joining failed: stop waiting and allow a fresh try. The
+  // pre-join preview stays on for a normal failure so the user can
+  // retry without a second permission prompt; it is stopped only
+  // when the meeting itself is ended/expired.
+  function failJoin(message, stopPreview = false) {
     clearTimeout(joinTimerRef.current);
     setJoining(false);
     setError(message);
     if (socketRef.current) { socketRef.current.disconnect(); socketRef.current = null; }
-    if (localStreamRef.current) {
-      localStreamRef.current.getTracks().forEach((t) => t.stop());
-      localStreamRef.current = null;
-      setLocalStream(null);
+    if (stopPreview) {
+      stopLocalTracks();
+      setCameraOn(false);
+      setMicOn(false);
     }
   }
 
@@ -203,6 +271,12 @@ function MeetingRoom() {
         localStreamRef.current.addTrack(track);
       });
     }
+    // New stream object so the preview/room video re-attaches when
+    // a track is added to a stream that already existed (for
+    // example camera added after microphone in the lobby).
+    localStreamRef.current = new MediaStream(
+      localStreamRef.current.getTracks()
+    );
     setLocalStream(localStreamRef.current);
     // Send the new track to everyone already in the room
     Object.entries(peersRef.current).forEach(([socketId, pc]) => {
@@ -225,9 +299,47 @@ function MeetingRoom() {
     return localStreamRef.current;
   }
 
+  // Pre-join toggles really start/stop the devices in the lobby.
+  // The same stream is reused when joining, so the browser asks
+  // for permission only once.
+  async function togglePrejoinCamera() {
+    if (joining || joinedRef.current) return;
+    if (cameraOn) {
+      setCameraOn(false);
+      stopLocalTracks("video");
+      return;
+    }
+    try {
+      await getLocalStream(false, true);
+      setCameraOn(true);
+      setNotice("");
+    } catch (e) {
+      setCameraOn(false);
+      setNotice("Camera not allowed by the browser. You can still join with chat and code.");
+    }
+  }
+
+  async function togglePrejoinMic() {
+    if (joining || joinedRef.current) return;
+    if (micOn) {
+      setMicOn(false);
+      stopLocalTracks("audio");
+      return;
+    }
+    try {
+      await getLocalStream(true, false);
+      setMicOn(true);
+      setNotice("");
+    } catch (e) {
+      setMicOn(false);
+      setNotice("Microphone not allowed by the browser. You can still join with chat and code.");
+    }
+  }
+
   async function joinRoom() {
     if (joining || joinedRef.current) return; // no double joins
     if (meetingEnded || (meeting && meeting.endedAt)) return; // ended alert already shows
+    if (meeting && isInstantMeetingExpired(meeting)) return; // expired alert already shows
     setError("");
     const name = user ? user.name : guestName.trim();
     if (!name) return setError("Please enter your name to join as guest.");
@@ -237,12 +349,24 @@ function MeetingRoom() {
     // Both off means no permission prompt at all.
     let joinMic = micOn;
     let joinCamera = cameraOn;
+    // Reuse the lobby preview stream: only ask the browser for a
+    // device that is switched on but has no track yet.
+    const haveMic = !!(
+      localStreamRef.current &&
+      localStreamRef.current.getAudioTracks().length
+    );
+    const haveCamera = !!(
+      localStreamRef.current &&
+      localStreamRef.current.getVideoTracks().length
+    );
     try {
-      await getLocalStream(joinMic, joinCamera);
+      await getLocalStream(joinMic && !haveMic, joinCamera && !haveCamera);
     } catch (e) {
       setNotice("Camera/microphone not allowed. You joined with chat and code only.");
-      joinMic = false; joinCamera = false;
-      setMicOn(false); setCameraOn(false);
+      joinMic = haveMic;
+      joinCamera = haveCamera;
+      setMicOn(haveMic);
+      setCameraOn(haveCamera);
     }
     if (joinedRef.current) return;
     // Start the wait timer only now, so a slow permission prompt
@@ -273,11 +397,14 @@ function MeetingRoom() {
       }
     });
     socket.on("join-error", (msg) => {
-      // Stale lobby (meeting ended after this page loaded): disable
-      // Join at once instead of re-enabling it after the error.
+      // Stale lobby (meeting ended/expired after this page loaded):
+      // disable Join at once instead of re-enabling it after error.
       if (/ended/i.test(msg || "")) {
         markMeetingEnded();
-        failJoin(""); // ended alert shows; no duplicate error banner
+        failJoin("", true); // ended alert shows; no duplicate banner
+      } else if (/expired/i.test(msg || "")) {
+        setMeeting((old) => (old ? { ...old, expired: true } : old));
+        failJoin("", true); // expired alert shows
       } else {
         failJoin(msg);
       }
@@ -344,9 +471,7 @@ function MeetingRoom() {
       catch (e) { setNotice("Microphone not allowed by the browser."); return; }
     }
     setMicOn(on);
-    if (localStreamRef.current) {
-      localStreamRef.current.getAudioTracks().forEach((t) => { t.enabled = on; });
-    }
+    if (!on) stopLocalTracks("audio"); // mic really off, not only muted
     emitMedia(on, cameraOn, sharing);
   }
 
@@ -358,8 +483,13 @@ function MeetingRoom() {
       catch (e) { setNotice("Camera not allowed by the browser."); return; }
     }
     setCameraOn(on);
-    if (localStreamRef.current) {
-      localStreamRef.current.getVideoTracks().forEach((t) => { t.enabled = on; });
+    if (!on && !sharing) stopLocalTracks("video"); // camera light off
+    if (!on && sharing && localStreamRef.current) {
+      // While sharing, keep the track so Stop share can restore it
+      localStreamRef.current.getVideoTracks().forEach((t) => { t.enabled = false; });
+    }
+    if (on && localStreamRef.current) {
+      localStreamRef.current.getVideoTracks().forEach((t) => { t.enabled = true; });
     }
     emitMedia(micOn, on, sharing);
   }
@@ -400,23 +530,51 @@ function MeetingRoom() {
   }
 
   function leaveRoom(goBack = true) {
-    clearTimeout(joinTimerRef.current);
-    joinedRef.current = false;
-    setJoining(false);
-    Object.values(peersRef.current).forEach((pc) => pc.close());
-    peersRef.current = {};
-    if (socketRef.current) { socketRef.current.disconnect(); socketRef.current = null; }
-    if (localStreamRef.current) {
-      localStreamRef.current.getTracks().forEach((t) => t.stop());
-      localStreamRef.current = null;
+    // First tap wins: repeated taps (easy on a phone sticky bar)
+    // do nothing, and the button shows "Leaving..." at once.
+    if (goBack && leavingRef.current) return;
+    if (goBack) {
+      leavingRef.current = true;
+      setLeaving(true);
     }
-    if (screenStreamRef.current) {
-      screenStreamRef.current.getTracks().forEach((t) => t.stop());
-      screenStreamRef.current = null;
+    try {
+      clearTimeout(joinTimerRef.current);
+      joinedRef.current = false;
+      setJoining(false);
+      Object.values(peersRef.current).forEach((pc) => {
+        try { pc.close(); } catch (e) { /* already closed */ }
+      });
+      peersRef.current = {};
+      if (socketRef.current) {
+        try { socketRef.current.disconnect(); } catch (e) { /* ignore */ }
+        socketRef.current = null;
+      }
+      stopLocalTracks();
+      if (screenStreamRef.current) {
+        screenStreamRef.current.getTracks().forEach((t) => t.stop());
+        screenStreamRef.current = null;
+      }
+      setSharing(false);
+      setCameraOn(false);
+      setMicOn(false);
+      setShowEndConfirm(false);
+      setEnding(false);
+      setJoined(false);
+      setParticipants([]);
+    } finally {
+      // Navigate promptly even if some cleanup step was slow.
+      if (goBack) navigate(user ? "/meetings" : "/");
     }
-    setJoined(false);
-    setParticipants([]);
-    if (goBack) navigate(user ? "/meetings" : "/");
+  }
+
+  function endMeetingForAll() {
+    if (ending || !socketRef.current) return;
+    setEnding(true);
+    socketRef.current.emit("host-end");
+    // The server replies with "meeting-ended" to everyone in the
+    // room, including the host. That handler marks the meeting
+    // ended at once, so the lobby Join button is grey/disabled
+    // without a reload.
   }
 
   function sendChat(event) {
@@ -460,7 +618,15 @@ function MeetingRoom() {
   }
 
   function copyLink() {
-    if (!meeting || loadError || meetingEnded || meeting.endedAt) return;
+    if (
+      !meeting ||
+      loadError ||
+      meetingEnded ||
+      meeting.endedAt ||
+      isInstantMeetingExpired(meeting)
+    ) {
+      return;
+    }
     const link = window.location.origin + "/meet/" + code.toUpperCase();
     if (navigator.clipboard) navigator.clipboard.writeText(link);
     setNotice("Meeting link copied: " + link);
@@ -472,8 +638,12 @@ function MeetingRoom() {
       : null;
     const invalidMeeting = !loadingMeeting && (!meeting || !!loadError);
     const endedMeeting = meetingEnded || !!(meeting && meeting.endedAt);
+    const expiredMeeting = !!(
+      meeting && !endedMeeting && isInstantMeetingExpired(meeting)
+    );
     const closedMeeting = !!(
       endedMeeting ||
+      expiredMeeting ||
       (meeting && state && state.state === "closed")
     );
     const cannotJoin = joining || loadingMeeting || invalidMeeting || closedMeeting;
@@ -499,6 +669,12 @@ function MeetingRoom() {
         {endedMeeting && (
           <p className="alert" role="alert">This meeting has ended.</p>
         )}
+        {expiredMeeting && (
+          <p className="alert" role="alert">
+            This meeting link has expired. Instant meeting links work
+            for 2 hours. Please create a new meeting.
+          </p>
+        )}
         {meeting && meeting.isLocked && !endedMeeting && (
           <p className="muted">This room is locked by the host. Only the host can join now.</p>
         )}
@@ -522,14 +698,32 @@ function MeetingRoom() {
         )}
         <div className="prejoin-toggles">
           <button type="button" className="btn btn-outline" disabled={cannotJoin}
-            aria-pressed={cameraOn} onClick={() => setCameraOn(!cameraOn)}>
+            aria-pressed={cameraOn} onClick={togglePrejoinCamera}>
             Camera: {cameraOn ? "On" : "Off"}
           </button>
           <button type="button" className="btn btn-outline" disabled={cannotJoin}
-            aria-pressed={micOn} onClick={() => setMicOn(!micOn)}>
+            aria-pressed={micOn} onClick={togglePrejoinMic}>
             Microphone: {micOn ? "On" : "Off"}
           </button>
         </div>
+        {cameraOn && localStream && (
+          <div className="prejoin-preview">
+            <video ref={previewRef} autoPlay playsInline muted
+              aria-label="Camera preview" />
+            <p className="hint">
+              This is your camera preview. Only you can see it before
+              joining. Microphone is {micOn ? "on" : "off"}.
+            </p>
+          </div>
+        )}
+        {cameraOn && !localStream && (
+          <p className="hint" role="status">Starting camera preview...</p>
+        )}
+        {!cameraOn && micOn && (
+          <p className="hint" role="status">
+            Microphone is on. Camera is off, so there is no preview.
+          </p>
+        )}
         <p className="hint">
           Camera and microphone start off. Turn on only what you want
           before joining. You can change them inside the room also.
@@ -541,7 +735,7 @@ function MeetingRoom() {
         )}
         <div className="button-row join-actions">
           <button
-            className="btn btn-join"
+            className={joining ? "btn btn-join btn-joining" : "btn btn-join"}
             onClick={joinRoom}
             disabled={cannotJoin}
           >
@@ -551,9 +745,11 @@ function MeetingRoom() {
                 ? "Meeting not found"
                 : endedMeeting
                   ? "Meeting ended"
-                  : closedMeeting
-                    ? "Join window closed"
-                  : "Join live room"}
+                  : expiredMeeting
+                    ? "Meeting expired"
+                    : closedMeeting
+                      ? "Join window closed"
+                      : "Join live room"}
           </button>
           <button
             className="btn btn-outline"
@@ -585,7 +781,7 @@ function MeetingRoom() {
       <div className="meeting-layout">
         <section>
           <div className="video-grid">
-            <VideoTile stream={localStream} name={(user ? user.name : guestName) + " (You)"}
+            <VideoTile stream={cameraOn || sharing ? localStream : null} name={(user ? user.name : guestName) + " (You)"}
               muted badge={sharing ? "Sharing screen" : cameraOn ? "" : "Camera off"} />
             {participants.map((p) => (
               <VideoTile key={p.socketId} stream={p.cameraOn === false ? null : p.stream}
@@ -594,23 +790,24 @@ function MeetingRoom() {
           </div>
 
           <div className="button-row meeting-controls">
-            <button className="btn btn-small" onClick={() => setMic(!micOn)}
+            <button className="btn btn-small" disabled={leaving} onClick={() => setMic(!micOn)}
               aria-label={micOn ? "Mute microphone" : "Unmute microphone"}>
               {micOn ? "Mute" : "Unmute"}
             </button>
-            <button className="btn btn-small" onClick={toggleCamera}
+            <button className="btn btn-small" disabled={leaving} onClick={toggleCamera}
               aria-label={cameraOn ? "Turn camera off" : "Turn camera on"}>
               {cameraOn ? "Camera off" : "Camera on"}
             </button>
-            <button className="btn btn-small" onClick={toggleShare}
+            <button className="btn btn-small" disabled={leaving} onClick={toggleShare}
               aria-label={sharing ? "Stop sharing screen" : "Share screen"}>
               {sharing ? "Stop share" : "Share"}
             </button>
-            <button className="btn btn-small btn-outline" onClick={copyLink}
+            <button className="btn btn-small btn-outline" disabled={leaving} onClick={copyLink}
               aria-label="Copy invite link">Copy link</button>
-            <button className="btn btn-small btn-danger" onClick={() => leaveRoom(true)}
+            <button className="btn btn-small btn-danger" disabled={leaving}
+              onClick={() => leaveRoom(true)}
               aria-label="Leave meeting">
-              Leave
+              {leaving ? "Leaving..." : "Leave"}
             </button>
           </div>
 
@@ -626,11 +823,35 @@ function MeetingRoom() {
                   onClick={() => socketRef.current.emit("host-mute-all")}>
                   Mute everyone
                 </button>
-                <button className="btn btn-small btn-danger"
-                  onClick={() => socketRef.current.emit("host-end")}>
+                <button type="button" className="btn btn-small btn-danger"
+                  disabled={ending}
+                  aria-haspopup="dialog"
+                  aria-expanded={showEndConfirm}
+                  onClick={() => setShowEndConfirm(true)}>
                   End meeting for all
                 </button>
               </div>
+              {showEndConfirm && (
+                <div className="end-confirm" role="alertdialog"
+                  aria-labelledby="end-confirm-title"
+                  aria-describedby="end-confirm-text">
+                  <h4 id="end-confirm-title">End this meeting for everyone?</h4>
+                  <p id="end-confirm-text">
+                    Everyone will leave the room. This cannot be undone.
+                  </p>
+                  <div className="button-row end-confirm-actions">
+                    <button type="button" className="btn btn-small btn-outline"
+                      autoFocus disabled={ending}
+                      onClick={() => setShowEndConfirm(false)}>
+                      Cancel
+                    </button>
+                    <button type="button" className="btn btn-small btn-danger"
+                      disabled={ending} onClick={endMeetingForAll}>
+                      {ending ? "Ending..." : "End for all"}
+                    </button>
+                  </div>
+                </div>
+              )}
               {participants.map((p) => (
                 <p key={p.socketId}>
                   {p.name}{" "}

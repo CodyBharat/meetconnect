@@ -73,8 +73,18 @@ function PeerProfile() {
     return false;
   }
   const hasMatchFilter = matchedSearch || matchedSkill || matchedInterest;
-  const skills = peer.skills || [];
-  const interests = peer.interests || [];
+  // No repeated tags, even if old saved data has a repeat
+  const dedupe = (list) => {
+    const seen = new Set();
+    return (list || []).filter((item) => {
+      const key = String(item).trim().toLowerCase();
+      if (!key || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  };
+  const skills = dedupe(peer.skills);
+  const interests = dedupe(peer.interests);
   const availability = peer.availability || [];
 
   return (

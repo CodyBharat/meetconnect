@@ -286,6 +286,16 @@ router.put("/:id/respond", auth, async (req, res) => {
         message: "This session is not in requested status",
       });
     }
+    // A request whose time already passed is expired. It cannot be
+    // accepted now; it can still be declined or rescheduled.
+    if (action === "accept" && new Date(session.scheduledAt) <= new Date()) {
+      return res.status(400).json({
+        success: false,
+        message:
+          "This session time has passed, so it cannot be accepted. " +
+          "Please reschedule it to a future time.",
+      });
+    }
 
     session.status = action === "accept" ? "accepted" : "declined";
     await session.save();
@@ -364,6 +374,19 @@ router.post("/:id/meeting-room", auth, async (req, res) => {
         success: false,
         message: "This meeting has ended.",
         data: { code: meeting.code, endedAt: meeting.endedAt },
+      });
+    }
+    // Join window is 15 minutes before to 60 minutes after the
+    // session. Opening the room early to check the code is fine,
+    // but long after the session the room is closed, not open.
+    const lateLimit =
+      new Date(session.scheduledAt).getTime() + 60 * 60 * 1000;
+    if (Date.now() > lateLimit) {
+      return res.status(410).json({
+        success: false,
+        message:
+          "Join window closed. This session time has passed.",
+        data: { code: meeting.code },
       });
     }
     return res.json({

@@ -3,7 +3,11 @@ import { Link } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { api } from "../services/api";
 import JoinNowButton from "../components/JoinNowButton";
-import { joinState, friendlyDateTime } from "../utils/meetingTime";
+import {
+  joinState,
+  friendlyDateTime,
+  isSessionExpired,
+} from "../utils/meetingTime";
 
 // Tell the header to refresh the unread notification count
 function notifyHeader() {
@@ -136,8 +140,14 @@ function MySessions() {
     );
   }
 
+  // Stale sessions (request time passed, or accepted session past
+  // its 60-minute late-join window) are not upcoming any more.
   const upcoming = sessions
-    .filter((s) => s.status === "requested" || s.status === "accepted")
+    .filter(
+      (s) =>
+        (s.status === "requested" || s.status === "accepted") &&
+        !isSessionExpired(s)
+    )
     .sort((a, b) => {
       // Sessions that can be joined right now come first
       const aJoin =
@@ -159,7 +169,8 @@ function MySessions() {
     (s) =>
       s.status === "completed" ||
       s.status === "declined" ||
-      s.status === "cancelled"
+      s.status === "cancelled" ||
+      isSessionExpired(s)
   );
 
   function renderSession(session) {
@@ -176,8 +187,10 @@ function MySessions() {
     const alreadyGaveFeedback =
       session.hasGivenFeedback === true || feedbackSent[session._id];
     const isFuture = new Date(session.scheduledAt) > new Date();
+    const expired = isSessionExpired(session);
     const live =
       session.status === "accepted" &&
+      !expired &&
       !session.meetingEndedAt &&
       joinState(session.scheduledAt).canJoin;
 
@@ -188,7 +201,7 @@ function MySessions() {
             {session.topic} with {otherName}
           </h3>
           <span className={"badge badge-" + session.status}>
-            {session.status}
+            {expired ? "expired" : session.status}
           </span>
         </div>
         <p>
@@ -197,7 +210,18 @@ function MySessions() {
             ? " | Live room code: " + session.meetingCode
             : ""}
         </p>
-        <JoinNowButton session={session} />
+        {expired ? (
+          <p className="muted" role="status">
+            {session.status === "requested"
+              ? "This request expired because its time passed. " +
+                "Reschedule it or cancel it."
+              : "This session time has passed and the join window " +
+                "is closed. Mark it completed if it happened, or " +
+                "reschedule it."}
+          </p>
+        ) : (
+          <JoinNowButton session={session} />
+        )}
         <p className="muted">
           {iAmRequester ? "You sent this request" : "Request received"}
           {session.message ? " | " + session.message : ""}
@@ -215,7 +239,7 @@ function MySessions() {
         )}
 
         <div className="actions">
-          {session.status === "requested" && !iAmRequester && (
+          {session.status === "requested" && !expired && !iAmRequester && (
             <>
               <button
                 className="btn btn-small"
@@ -440,9 +464,9 @@ function MySessions() {
 
       <h2>History</h2>
       <p className="muted">
-        Completed, declined and cancelled sessions are shown here. A
-        cancelled session stays in History even if its date was still in
-        the future.
+        Completed, declined, cancelled and expired sessions are shown
+        here. A cancelled session stays in History even if its date was
+        still in the future.
       </p>
       {past.length === 0 ? (
         <div className="empty-state">

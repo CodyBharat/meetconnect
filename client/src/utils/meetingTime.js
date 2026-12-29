@@ -3,10 +3,44 @@
 export const JOIN_EARLY_MINUTES = 15;
 export const JOIN_LATE_MINUTES = 60;
 
+// Human countdown text: minutes, then whole hours, then whole days.
+// Never a raw decimal like "335.1 hours".
 function minutesText(minutes) {
   if (minutes < 60) return minutes + (minutes === 1 ? " minute" : " minutes");
-  const hours = Math.round((minutes / 60) * 10) / 10;
-  return hours + (hours === 1 ? " hour" : " hours");
+  if (minutes < 24 * 60) {
+    const hours = Math.max(1, Math.round(minutes / 60));
+    return hours + (hours === 1 ? " hour" : " hours");
+  }
+  const days = Math.max(1, Math.round(minutes / (24 * 60)));
+  return days + (days === 1 ? " day" : " days");
+}
+
+// An instant meeting link stays usable for 2 hours from creation.
+// After that it is Expired, so old links do not look open forever.
+// Scheduled meetings and peer-session rooms use their own time
+// window instead (15 minutes before to 60 minutes after).
+export const INSTANT_MEETING_HOURS = 2;
+
+export function isInstantMeetingExpired(meeting, now = new Date()) {
+  if (!meeting || meeting.scheduledAt || meeting.endedAt) return false;
+  if (meeting.expired) return true; // backend already worked it out
+  if (!meeting.createdAt) return false;
+  const ageMs = now.getTime() - new Date(meeting.createdAt).getTime();
+  return ageMs > INSTANT_MEETING_HOURS * 60 * 60 * 1000;
+}
+
+// A session is stale when its time has passed without happening:
+// a request nobody answered in time, or an accepted session whose
+// 60-minute late-join window is over. Stale sessions belong in
+// History, not Upcoming, and Join stays disabled for them.
+export function isSessionExpired(session, now = new Date()) {
+  if (!session || !session.scheduledAt) return false;
+  const start = new Date(session.scheduledAt).getTime();
+  if (session.status === "requested") return start < now.getTime();
+  if (session.status === "accepted") {
+    return start < now.getTime() - JOIN_LATE_MINUTES * 60 * 1000;
+  }
+  return false;
 }
 
 // Where is this session/meeting in time right now?

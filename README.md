@@ -4,13 +4,14 @@ MeetConnect helps students and job seekers find a peer for mock interview practi
 
 ## Links
 
-- Live website: https://meetconnect-nu.vercel.app
+- Live website: https://meetconnect-d7d9csbubwdscchj.indiasouthcentral-01.azurewebsites.net
+- Backup website: https://meetconnect-nu.vercel.app
 - GitHub: https://github.com/CodyBharat/meetconnect
 - Backend API: https://meetconnect-api-bharat-b7gea4ajbvgydqhj.indiasouthcentral-01.azurewebsites.net
 - Backend health: https://meetconnect-api-bharat-b7gea4ajbvgydqhj.indiasouthcentral-01.azurewebsites.net/api/health
 - API documentation: MeetConnect-API.postman_collection.json in this repo
 
-Deployment: frontend on Vercel, backend on Azure App Service, database on MongoDB Atlas.
+Deployment: full Azure — frontend and backend are two Azure App Service web apps sharing one Basic B1 App Service plan in India South Central, database on MongoDB Atlas. The Vercel link is kept only as a backup. The frontend web app runs a small Node static server (`client/server.js`, built-in modules only) that serves the Vite build and falls back to `index.html` for React Router pages.
 
 ## Features
 
@@ -156,7 +157,7 @@ All responses are JSON. Success response has `success: true` and `data`. Error r
 
 ## AI Interview Coach
 
-Sometimes no peer is free. Then student can practice alone with AI Coach page. User selects topic (DSA, React, JavaScript, HR, System Design) and mode: practice question, ask a doubt, or check my answer.
+Sometimes no peer is free. Then student can practice alone with AI Coach page. User selects topic (DSA, React, JavaScript, HR, System Design) and mode: practice question, ask a doubt, or check my answer. A request is sent only when the user presses Send; changing topic or mode never sends by itself.
 
 Backend calls Google Gemini API (gemini-3.8-flash). In check-my-answer mode, the interview question is also sent, so the answer is checked against the correct question. API key is kept in server `.env` file as `GEMINI_API_KEY`. Key is never kept in frontend code. User text is sent to Google only when the key is added.
 
@@ -166,7 +167,7 @@ If key is not added, demo mode works. Demo mode gives built-in practice question
 
 When a peer accepts a session, a live room is created for that session automatically. Both users see the room code, and Join Now appears 15 minutes before the session time on Home, My Sessions and Notifications. At session time it says starting now, and it stays available for 60 minutes after, so a late user can still join. Rescheduling moves the room to the new time and cancelling ends it. If the host ends the meeting, everyone in the room returns to the meeting lobby with Join already disabled as **Meeting ended** at once, with no reload needed (the `meeting-ended` Socket.io event updates the page state). Join also stays disabled on Home, My Sessions, Notifications, Live Meetings and the direct room link; loading those pages does not reopen it. Only an explicit reschedule to a new time opens the room again.
 
-Logged-in user can also create an instant or scheduled meeting from Live Meetings page and share the code or link. Scheduled meetings show date and time on Home and Live Meetings page, with a reminder highlight when it is time to join. Guest can open the link and join with only a name. Camera and microphone start off; the user switches them on before joining or inside the room. Inside the room, WebRTC connects camera/microphone directly between browsers. Socket.io on the backend only passes connection signals, chat messages, shared code and host controls. Host can lock the room, mute everyone, remove a participant and end the meeting. Invalid or closed meeting links disable Join and Copy actions, validation messages appear beside their form, and phone layout keeps the header and call controls reachable without covering room content. Screen sharing replaces the camera video. Shared code editor supports JavaScript, Python, Java, C++ and HTML selection; Run button executes JavaScript and shares output with the room.
+Logged-in user can also create an instant or scheduled meeting from Live Meetings page and share the code or link. Scheduled meetings show date and time on Home and Live Meetings page, with a reminder highlight when it is time to join. Guest can open the link and join with only a name. Camera and microphone start off; the user switches them on before joining or inside the room. Switching the camera on in the lobby shows a private preview before joining, and the same stream is reused in the room. Instant meeting links expire after 2 hours, so old links show Expired with Join and Copy disabled instead of staying open forever. Sessions whose time has passed move to History as expired. Inside the room, WebRTC connects camera/microphone directly between browsers. Socket.io on the backend only passes connection signals, chat messages, shared code and host controls. Host can lock the room, mute everyone, remove a participant and end the meeting. Invalid or closed meeting links disable Join and Copy actions, validation messages appear beside their form, and phone layout keeps the header and call controls reachable without covering room content. Screen sharing replaces the camera video. Shared code editor supports JavaScript, Python, Java, C++ and HTML selection; Run button executes JavaScript and shares output with the room.
 
 ## Match Score
 
@@ -200,7 +201,7 @@ cd server
 npm test
 ```
 
-It has 110 tests. It tests health, register, login, wrong inputs, profile validation, peers and match score, session flow, overlapping double booking, feedback, rating, notifications, CORS, security headers, login rate limit, AI coach demo mode live meeting create/list/guest-code API, accepted-session live room, Join Now reminder, ended-meeting Join blocking, and reschedule/cancel room sync. A second test file, `npm run test:socket`, has 14 Socket.io tests: join with camera/mic off by default, chat, code sync, signalling, repeated-join and second-tab participant de-duplication, non-host host-control rejection, leave, host end, and blocked rejoin after the meeting ends.
+It has 117 tests. It tests health, register, login, wrong inputs, profile validation, peers and match score, session flow, overlapping double booking, feedback, rating, notifications, CORS, security headers, login rate limit, AI coach demo mode live meeting create/list/guest-code API, accepted-session live room, Join Now reminder, ended-meeting Join blocking, expired instant meetings, past-session expiry, and reschedule/cancel room sync. A second test file, `npm run test:socket`, has 16 Socket.io tests: join with camera/mic off by default, chat, code sync, signalling, repeated-join and second-tab participant de-duplication, non-host host-control rejection, leave, host end, blocked rejoin after the meeting ends, and blocked Join for expired instant and past scheduled meetings.
 
 ## Future Scope
 

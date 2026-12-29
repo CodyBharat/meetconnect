@@ -1,5 +1,9 @@
 // All API calls go through this small helper.
-const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
+// Local .env (VITE_API_URL) wins for local testing. Without it, the
+// deployed Azure backend is used, so the Azure frontend works as-is.
+const API_URL =
+  import.meta.env.VITE_API_URL ||
+  "https://meetconnect-api-bharat-b7gea4ajbvgydqhj.indiasouthcentral-01.azurewebsites.net/api";
 
 // Socket.io connects to backend root, without the /api part
 export const SOCKET_URL = API_URL.replace(/\/api\/?$/, "");

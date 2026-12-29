@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api } from "../services/api";
-import { joinState, friendlyDateTime } from "../utils/meetingTime";
+import {
+  joinState,
+  friendlyDateTime,
+  isInstantMeetingExpired,
+} from "../utils/meetingTime";
 
 // Dashboard for live meetings: create instant/scheduled, join by code,
 // and see meetings I created before. Upcoming scheduled meetings come
@@ -197,8 +201,10 @@ function Meetings() {
             const state = meeting.scheduledAt
               ? joinState(meeting.scheduledAt, now)
               : null;
-            const live = state && state.canJoin && !meeting.endedAt;
-            const closed = !!meeting.endedAt || (state && state.state === "closed");
+            const expired = isInstantMeetingExpired(meeting, now);
+            const live = state && state.canJoin && !meeting.endedAt && !expired;
+            const closed =
+              !!meeting.endedAt || expired || (state && state.state === "closed");
             return (
             <article
               className={live ? "card card-reminder" : "card"}
@@ -206,7 +212,7 @@ function Meetings() {
             >
               <div className="card-top">
                 <h3>{meeting.title}</h3>
-                <span className="badge">{meeting.endedAt ? "Ended" : closed ? "Closed" : meeting.isLocked ? "Locked" : state && state.state === "upcoming" ? "Scheduled" : "Open"}</span>
+                <span className="badge">{meeting.endedAt ? "Ended" : expired ? "Expired" : closed ? "Closed" : meeting.isLocked ? "Locked" : state && state.state === "upcoming" ? "Scheduled" : "Open"}</span>
               </div>
               <p>Code: <strong>{meeting.code}</strong></p>
               <p className="muted">
@@ -214,6 +220,12 @@ function Meetings() {
                   ? "Scheduled: " + friendlyDateTime(meeting.scheduledAt)
                   : "Created: " + friendlyDateTime(meeting.createdAt)}
               </p>
+              {expired && !meeting.endedAt && (
+                <p className="join-label" role="status">
+                  This instant meeting link expired after 2 hours.
+                  Create a new meeting to meet again.
+                </p>
+              )}
               {state && !meeting.endedAt && (
                 <p
                   className={live ? "join-label join-label-live" : "join-label"}
@@ -225,7 +237,11 @@ function Meetings() {
               <div className="button-row">
                 {closed ? (
                   <button className="btn btn-small" type="button" disabled>
-                    {meeting.endedAt ? "Meeting ended" : "Join window closed"}
+                    {meeting.endedAt
+                      ? "Meeting ended"
+                      : expired
+                        ? "Meeting expired"
+                        : "Join window closed"}
                   </button>
                 ) : (
                   <Link className="btn btn-small btn-join" to={"/meet/" + meeting.code}>

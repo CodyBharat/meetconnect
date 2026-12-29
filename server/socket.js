@@ -2,6 +2,7 @@ const { Server } = require("socket.io");
 const jwt = require("jsonwebtoken");
 const Meeting = require("./models/Meeting");
 const User = require("./models/User");
+const { isMeetingExpired } = require("./utils/meetingRoom");
 
 // Socket.io does three jobs here:
 // 1. WebRTC signalling (offer / answer / ICE) between browsers
@@ -41,6 +42,12 @@ function initSocket(httpServer) {
         if (!meeting || meeting.endedAt) {
           return socket.emit("join-error", "This meeting has ended.");
         }
+        if (isMeetingExpired(meeting)) {
+          return socket.emit(
+            "join-error",
+            "This meeting link has expired. Please create a new meeting."
+          );
+        }
         return socket.emit("joined", {
           you: { socketId: socket.id, name: socket.data.name, isHost: socket.data.isHost },
           others,
@@ -54,6 +61,24 @@ function initSocket(httpServer) {
         const meeting = await Meeting.findOne({ code: String(code || "").toUpperCase() });
         if (!meeting) return socket.emit("join-error", "Meeting not found. Please check the code.");
         if (meeting.endedAt) return socket.emit("join-error", "This meeting has ended.");
+        if (isMeetingExpired(meeting)) {
+          return socket.emit(
+            "join-error",
+            "This meeting link has expired. Please create a new meeting."
+          );
+        }
+        // Scheduled room: joining early is allowed, but the room
+        // closes 60 minutes after the scheduled time.
+        if (
+          meeting.scheduledAt &&
+          Date.now() >
+            new Date(meeting.scheduledAt).getTime() + 60 * 60 * 1000
+        ) {
+          return socket.emit(
+            "join-error",
+            "Join window closed. This meeting time has passed."
+          );
+        }
 
         let userName = typeof name === "string" ? name.trim().slice(0, 40) : "";
         let userId = null;
