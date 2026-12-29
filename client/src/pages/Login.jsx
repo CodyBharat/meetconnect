@@ -27,6 +27,8 @@ function Login() {
 
   async function handleSubmit(e) {
     e.preventDefault();
+    // One login request at a time: ignore extra clicks / Enter presses
+    if (loading) return;
     setError("");
     const cleanEmail = email.trim();
     if (!cleanEmail || !password) {
@@ -66,6 +68,7 @@ function Login() {
           value={email}
           onChange={(e) => setEmail(e.target.value)}
           placeholder="you@example.com"
+          disabled={loading}
         />
         <label htmlFor="login-password">Password</label>
         <input
@@ -75,8 +78,14 @@ function Login() {
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           placeholder="Your password"
+          disabled={loading}
         />
-        <button className="btn btn-full" type="submit" disabled={loading}>
+        <button
+          className="btn btn-full"
+          type="submit"
+          disabled={loading}
+          aria-busy={loading}
+        >
           {loading ? "Logging in..." : "Login"}
         </button>
       </form>

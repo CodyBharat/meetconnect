@@ -11,6 +11,7 @@ const app = require("./app");
 const seedData = require("./seed");
 const calculateMatchScore = require("./utils/matchScore");
 const Session = require("./models/Session");
+const Meeting = require("./models/Meeting");
 
 let passed = 0;
 let failed = 0;
@@ -822,6 +823,136 @@ async function runTests() {
       headerRes.headers.get("x-content-type-options") === "nosniff" &&
         headerRes.headers.get("x-frame-options") === "DENY"
     );
+
+    // Live meeting room API
+    r = await request(base, "POST", "/api/meetings", { title: "DSA practice room" }, tokenOne);
+    check("create live meeting", r.status === 201 && /^[A-Z0-9]{3}-[A-Z0-9]{3}$/.test(r.data.data.code));
+    const meetingCode = r.data.data.code;
+    r = await request(base, "GET", "/api/meetings/mine", null, tokenOne);
+    check("list my meetings", r.status === 200 && r.data.data.some((m) => m.code === meetingCode));
+    r = await request(base, "GET", "/api/meetings/" + meetingCode);
+    check("guest can read meeting by code", r.status === 200 && r.data.data.title === "DSA practice room");
+    r = await request(base, "GET", "/api/meetings/ZZZ-ZZZ");
+    check("unknown meeting code is 404", r.status === 404);
+    r = await request(base, "POST", "/api/meetings", { title: "No login room" });
+    check("create meeting needs login", r.status === 401);
+
+    // Accepted session gets a live room and Join Now reminder.
+    // Session starts in 10 minutes, so it is inside the join window
+    // (15 minutes before to 60 minutes after).
+    const soon = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+    r = await request(base, "POST", "/api/sessions", {
+      peerId: userTwoId,
+      topic: "React",
+      scheduledAt: soon,
+      message: "Join now test",
+    }, tokenOne);
+    check("create soon session", r.status === 201);
+    const soonSessionId = r.data.data._id;
+
+    // No live room before the peer accepts
+    r = await request(base, "POST", "/api/sessions/" + soonSessionId + "/meeting-room", {}, tokenOne);
+    check("meeting room blocked before accept", r.status === 400);
+
+    r = await request(base, "PUT", "/api/sessions/" + soonSessionId + "/respond", { action: "accept" }, tokenTwo);
+    check(
+      "accept creates live room code",
+      r.status === 200 && /^[A-Z0-9]{3}-[A-Z0-9]{3}$/.test(r.data.data.meetingCode || "")
+    );
+    const roomCode = r.data.data.meetingCode;
+
+    // Both users can ask for the room and get the same code
+    r = await request(base, "POST", "/api/sessions/" + soonSessionId + "/meeting-room", {}, tokenOne);
+    check("requester Join Now room code", r.status === 200 && r.data.data.code === roomCode);
+    r = await request(base, "POST", "/api/sessions/" + soonSessionId + "/meeting-room", {}, tokenTwo);
+    check("peer Join Now same room code", r.status === 200 && r.data.data.code === roomCode);
+
+    // A third user cannot get the room
+    r = await request(base, "POST", "/api/sessions/" + soonSessionId + "/meeting-room", {}, tokenThree);
+    check("outsider cannot get session room", r.status === 403);
+
+    // Sessions list carries the room code for the Join Now button
+    r = await request(base, "GET", "/api/sessions", null, tokenOne);
+    const listedSoon = r.data.data.find((s) => s._id === soonSessionId);
+    check("sessions list has meeting code", !!listedSoon && listedSoon.meetingCode === roomCode);
+
+    // Reminder notification is created once, not again and again
+    r = await request(base, "GET", "/api/notifications", null, tokenOne);
+    const reminders1 = r.data.data.filter((n) => n.type === "session_reminder");
+    check(
+      "join reminder notification created",
+      reminders1.length === 1 && reminders1[0].meetingCode === roomCode
+    );
+    r = await request(base, "GET", "/api/notifications", null, tokenOne);
+    const reminders2 = r.data.data.filter((n) => n.type === "session_reminder");
+    check("join reminder is not repeated", reminders2.length === 1);
+
+    // Accepted notification also carries the code for Join Now
+    check(
+      "accepted notification has meeting code",
+      r.data.data.some(
+        (n) => n.type === "session_accepted" && n.meetingCode === roomCode
+      )
+    );
+
+    // Reschedule moves the live room to the new time
+    const later = new Date(Date.now() + 30 * 60 * 1000).toISOString();
+    r = await request(base, "PUT", "/api/sessions/" + soonSessionId + "/reschedule", { scheduledAt: later }, tokenOne);
+    check("reschedule accepted session", r.status === 200);
+    r = await request(base, "GET", "/api/meetings/" + roomCode);
+    check(
+      "live room moved to new time",
+      r.status === 200 &&
+        Math.abs(new Date(r.data.data.scheduledAt) - new Date(later)) < 1000
+    );
+
+    // Host-ended room stays ended when pages load, and Join is blocked
+    await Meeting.updateOne({ code: roomCode }, { endedAt: new Date() });
+    r = await request(base, "GET", "/api/sessions", null, tokenOne);
+    const listedEnded = r.data.data.find((s) => s._id === soonSessionId);
+    check(
+      "sessions list marks ended meeting for disabled Join",
+      !!listedEnded && !!listedEnded.meetingEndedAt
+    );
+    r = await request(base, "GET", "/api/notifications", null, tokenOne);
+    check(
+      "notification marks ended meeting for disabled Join",
+      r.data.data.some(
+        (n) =>
+          n.meetingCode === roomCode &&
+          n.relatedSession &&
+          !!n.relatedSession.meetingEndedAt
+      )
+    );
+    r = await request(
+      base,
+      "POST",
+      "/api/sessions/" + soonSessionId + "/meeting-room",
+      {},
+      tokenOne
+    );
+    check("ended session meeting Join is blocked", r.status === 410);
+    r = await request(base, "GET", "/api/meetings/" + roomCode);
+    check("ended meeting is not reopened by page loads", !!r.data.data.endedAt);
+
+    // Explicit reschedule to a new time opens the room again
+    const reopenedAt = new Date(Date.now() + 45 * 60 * 1000).toISOString();
+    r = await request(
+      base,
+      "PUT",
+      "/api/sessions/" + soonSessionId + "/reschedule",
+      { scheduledAt: reopenedAt },
+      tokenOne
+    );
+    check("reschedule ended session", r.status === 200);
+    r = await request(base, "GET", "/api/meetings/" + roomCode);
+    check("explicit reschedule reopens ended room", !r.data.data.endedAt);
+
+    // Cancel ends the live room
+    r = await request(base, "PUT", "/api/sessions/" + soonSessionId + "/cancel", {}, tokenOne);
+    check("cancel accepted session", r.status === 200);
+    r = await request(base, "GET", "/api/meetings/" + roomCode);
+    check("cancel ends live room", r.status === 200 && !!r.data.data.endedAt);
 
     // Rate limit blocks after many failed login attempts
     let rateStatus = 0;

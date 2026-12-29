@@ -22,6 +22,9 @@ const sessionSchema = new mongoose.Schema(
     durationMinutes: { type: Number, default: 45 },
     message: { type: String, default: "", trim: true },
     meetingLink: { type: String, default: "", trim: true },
+    // Code of the live room created for this session when it is accepted.
+    // The Join Now button opens /meet/<meetingCode>.
+    meetingCode: { type: String, default: "", trim: true, uppercase: true },
     status: {
       type: String,
       enum: ["requested", "accepted", "declined", "completed", "cancelled"],

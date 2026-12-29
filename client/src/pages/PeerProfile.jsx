@@ -1,10 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { api } from "../services/api";
 
 function PeerProfile() {
   const { id } = useParams();
+  // Search/filter carried over from Find Peers, for chip highlighting
+  const [searchParams] = useSearchParams();
+  const matchedSearch = (searchParams.get("search") || "").trim();
+  const matchedSkill = (searchParams.get("skill") || "").trim();
+  const matchedInterest = (searchParams.get("interest") || "").trim();
   const { user } = useAuth();
   const [peer, setPeer] = useState(null);
   const [error, setError] = useState("");
@@ -56,6 +61,18 @@ function PeerProfile() {
   }
 
   const isSelf = user && (peer.id === user.id || id === user.id);
+
+  // A chip is highlighted when it equals the skill/interest filter,
+  // or when it contains the search text from Find Peers
+  function isMatched(item, filterValue) {
+    const text = String(item || "").toLowerCase();
+    if (filterValue && text === filterValue.toLowerCase()) return true;
+    if (matchedSearch && text.includes(matchedSearch.toLowerCase())) {
+      return true;
+    }
+    return false;
+  }
+  const hasMatchFilter = matchedSearch || matchedSkill || matchedInterest;
   const skills = peer.skills || [];
   const interests = peer.interests || [];
   const availability = peer.availability || [];
@@ -80,6 +97,11 @@ function PeerProfile() {
             : "No rating yet"}{" "}
           | <strong>Total sessions:</strong> {peer.totalSessions}
         </p>
+        {hasMatchFilter && (
+          <p className="muted">
+            Highlighted chips match your search or filter from Find Peers.
+          </p>
+        )}
         <p>
           <strong>Skills:</strong>
         </p>
@@ -88,7 +110,12 @@ function PeerProfile() {
         ) : (
           <p className="tags">
             {skills.map((item, index) => (
-              <span className="tag" key={item + "-" + index}>
+              <span
+                className={
+                  isMatched(item, matchedSkill) ? "tag tag-matched" : "tag"
+                }
+                key={item + "-" + index}
+              >
                 {item}
               </span>
             ))}
@@ -102,7 +129,14 @@ function PeerProfile() {
         ) : (
           <p className="tags">
             {interests.map((item, index) => (
-              <span className="tag" key={item + "-" + index}>
+              <span
+                className={
+                  isMatched(item, matchedInterest)
+                    ? "tag tag-matched"
+                    : "tag tag-interest"
+                }
+                key={item + "-" + index}
+              >
                 {item}
               </span>
             ))}

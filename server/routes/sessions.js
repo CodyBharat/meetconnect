@@ -5,6 +5,12 @@ const Feedback = require("../models/Feedback");
 const Notification = require("../models/Notification");
 const User = require("../models/User");
 const auth = require("../middleware/auth");
+const {
+  ensureSessionRoom,
+  endSessionRoom,
+  ensureReminders,
+  formatTime,
+} = require("../utils/meetingRoom");
 
 const router = express.Router();
 const topics = ["DSA", "React", "HR", "System Design", "JavaScript"];
@@ -16,13 +22,15 @@ const statuses = [
   "cancelled",
 ];
 
-// Small helper to create a notification
-async function notify(userId, type, message, sessionId) {
+// Small helper to create a notification. meetingCode is optional;
+// when present, the notification shows a Join Now button.
+async function notify(userId, type, message, sessionId, meetingCode) {
   await Notification.create({
     user: userId,
     type,
     message,
     relatedSession: sessionId,
+    meetingCode: meetingCode || "",
   });
 }
 
@@ -198,6 +206,8 @@ router.post("/", auth, async (req, res) => {
 // GET /api/sessions - my sessions, optional status filter
 router.get("/", auth, async (req, res) => {
   try {
+    // Create a starting-soon reminder if a session is in its join window
+    await ensureReminders(req.user._id).catch(() => {});
     const query = {
       $or: [{ requester: req.user._id }, { peer: req.user._id }],
     };
@@ -226,11 +236,21 @@ router.get("/", auth, async (req, res) => {
     const givenIds = new Set(
       myFeedback.map((item) => item.session.toString())
     );
-    const result = sessions.map((session) => {
+    const result = [];
+    for (const session of sessions) {
       const data = session.toObject();
       data.hasGivenFeedback = givenIds.has(session._id.toString());
-      return data;
-    });
+      // Accepted sessions always have a live room for Join Now.
+      // This also gives a room to old accepted sessions.
+      if (session.status === "accepted") {
+        const meeting = await ensureSessionRoom(session).catch(() => null);
+        if (meeting) {
+          data.meetingCode = meeting.code;
+          data.meetingEndedAt = meeting.endedAt;
+        }
+      }
+      result.push(data);
+    }
 
     return res.json({ success: true, data: result });
   } catch (error) {
@@ -270,18 +290,86 @@ router.put("/:id/respond", auth, async (req, res) => {
     session.status = action === "accept" ? "accepted" : "declined";
     await session.save();
 
-    await notify(
-      session.requester,
-      action === "accept" ? "session_accepted" : "session_declined",
-      req.user.name +
-        (action === "accept" ? " accepted" : " declined") +
-        " your " +
-        session.topic +
-        " session request",
-      session._id
-    );
+    if (action === "accept") {
+      // Create the live room now, so both users get the code and the
+      // Join Now button can open it at session time.
+      const meeting = await ensureSessionRoom(session);
+      const when = formatTime(session.scheduledAt);
+      await notify(
+        session.requester,
+        "session_accepted",
+        req.user.name +
+          " accepted your " +
+          session.topic +
+          " session for " +
+          when +
+          ". Live room code: " +
+          meeting.code +
+          ". Join Now opens 15 minutes before the session.",
+        session._id,
+        meeting.code
+      );
+      await notify(
+        session.peer,
+        "session_accepted",
+        "You accepted the " +
+          session.topic +
+          " session for " +
+          when +
+          ". Live room code: " +
+          meeting.code +
+          ". Join Now opens 15 minutes before the session.",
+        session._id,
+        meeting.code
+      );
+    } else {
+      await notify(
+        session.requester,
+        "session_declined",
+        req.user.name + " declined your " + session.topic + " session request",
+        session._id
+      );
+    }
 
     return res.json({ success: true, data: session });
+  } catch (error) {
+    return res
+      .status(500)
+      .json({ success: false, message: "Server error" });
+  }
+});
+
+// POST /api/sessions/:id/meeting-room - Join Now for an accepted session.
+// Returns the live room code, creating the room first if it is missing.
+router.post("/:id/meeting-room", auth, async (req, res) => {
+  try {
+    const session = await findSession(req.params.id);
+    if (!session) {
+      return sessionNotFound(res);
+    }
+    if (!isParticipant(session, req.user._id)) {
+      return res
+        .status(403)
+        .json({ success: false, message: "Not allowed" });
+    }
+    if (session.status !== "accepted") {
+      return res.status(400).json({
+        success: false,
+        message: "Live room opens after the session is accepted",
+      });
+    }
+    const meeting = await ensureSessionRoom(session);
+    if (meeting.endedAt) {
+      return res.status(410).json({
+        success: false,
+        message: "This meeting has ended.",
+        data: { code: meeting.code, endedAt: meeting.endedAt },
+      });
+    }
+    return res.json({
+      success: true,
+      data: { code: meeting.code, joinPath: "/meet/" + meeting.code },
+    });
   } catch (error) {
     return res
       .status(500)
@@ -326,11 +414,26 @@ router.put("/:id/reschedule", auth, async (req, res) => {
     session.scheduledAt = date;
     await session.save();
 
+    // Move the live room to the new time as well
+    let meetingCode = "";
+    if (session.status === "accepted") {
+      const meeting = await ensureSessionRoom(session, {
+        reopenEnded: true,
+      });
+      meetingCode = meeting.code;
+    }
+
     await notify(
       otherUserId(session, req.user._id),
       "session_rescheduled",
-      req.user.name + " rescheduled the " + session.topic + " session",
-      session._id
+      req.user.name +
+        " rescheduled the " +
+        session.topic +
+        " session to " +
+        formatTime(session.scheduledAt) +
+        (meetingCode ? ". Live room code: " + meetingCode : ""),
+      session._id,
+      meetingCode
     );
 
     return res.json({ success: true, data: session });
@@ -361,6 +464,7 @@ router.put("/:id/cancel", auth, async (req, res) => {
     }
     session.status = "cancelled";
     await session.save();
+    await endSessionRoom(session);
 
     await notify(
       otherUserId(session, req.user._id),
@@ -414,6 +518,8 @@ router.put("/:id/complete", auth, async (req, res) => {
         message: "Only accepted sessions can be marked completed",
       });
     }
+
+    await endSessionRoom(completed);
 
     // Count this session for both users
     await User.updateOne(

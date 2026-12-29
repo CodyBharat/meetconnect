@@ -1,16 +1,49 @@
 const express = require("express");
 const mongoose = require("mongoose");
 const Notification = require("../models/Notification");
+const Meeting = require("../models/Meeting");
 const auth = require("../middleware/auth");
+const { ensureReminders } = require("../utils/meetingRoom");
 
 const router = express.Router();
 
 // GET /api/notifications - unread first, then newest
 router.get("/", auth, async (req, res) => {
   try {
+    // Create a starting-soon reminder if a session is in its join window.
+    // The header loads this on every page, so the reminder appears in time.
+    await ensureReminders(req.user._id).catch(() => {});
     const notifications = await Notification.find({ user: req.user._id })
+      .populate("relatedSession", "topic scheduledAt status meetingCode")
       .sort({ isRead: 1, createdAt: -1 });
-    return res.json({ success: true, data: notifications });
+    const codes = [
+      ...new Set(
+        notifications
+          .map(
+            (item) =>
+              item.meetingCode ||
+              (item.relatedSession && item.relatedSession.meetingCode)
+          )
+          .filter(Boolean)
+      ),
+    ];
+    const meetings = codes.length
+      ? await Meeting.find({ code: { $in: codes } }).select("code endedAt")
+      : [];
+    const endedByCode = new Map(
+      meetings.map((meeting) => [meeting.code, meeting.endedAt])
+    );
+    const data = notifications.map((item) => {
+      const result = item.toObject();
+      const code =
+        result.meetingCode ||
+        (result.relatedSession && result.relatedSession.meetingCode);
+      if (result.relatedSession && code) {
+        result.relatedSession.meetingEndedAt = endedByCode.get(code) || null;
+      }
+      return result;
+    });
+    return res.json({ success: true, data });
   } catch (error) {
     return res
       .status(500)

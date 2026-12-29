@@ -8,6 +8,7 @@ function Header() {
   const navigate = useNavigate();
   const location = useLocation();
   const [unread, setUnread] = useState(0);
+  const [menuOpen, setMenuOpen] = useState(false);
 
   // Load the unread notification count for the header
   const loadUnread = useCallback(() => {
@@ -30,6 +31,11 @@ function Header() {
     loadUnread();
   }, [loadUnread, location.pathname]);
 
+  // Close the mobile menu whenever the page changes
+  useEffect(() => {
+    setMenuOpen(false);
+  }, [location.pathname]);
+
   // Other pages fire this event after notifications change
   // (mark as read, session actions), so the count updates at once.
   useEffect(() => {
@@ -46,6 +52,7 @@ function Header() {
   }, [loadUnread]);
 
   function handleLogout() {
+    setMenuOpen(false);
     logout();
     setUnread(0);
     navigate("/login");
@@ -55,12 +62,23 @@ function Header() {
     user && user.name ? user.name.trim().split(" ")[0] : "";
 
   return (
-    <header className="header">
+    <header className={user ? "header header-signed-in" : "header"}>
       <Link to="/" className="logo">
         <img src="/logo.svg?v=2" alt="MeetConnect logo" />
         MeetConnect
       </Link>
-      <nav className="nav">
+      <button
+        type="button"
+        className="menu-toggle"
+        aria-expanded={menuOpen}
+        aria-controls="main-navigation"
+        aria-label={menuOpen ? "Close menu" : "Open menu"}
+        onClick={() => setMenuOpen((open) => !open)}
+      >
+        <span aria-hidden="true">{menuOpen ? "✕" : "☰"}</span>
+        Menu
+      </button>
+      <nav id="main-navigation" className={menuOpen ? "nav nav-open" : "nav"}>
         <NavLink to="/" end>
           Home
         </NavLink>
@@ -73,6 +91,7 @@ function Header() {
             <NavLink to="/peers">Find Peers</NavLink>
             <NavLink to="/sessions">My Sessions</NavLink>
             <NavLink to="/ai-coach">AI Coach</NavLink>
+            <NavLink to="/meetings">Live Meetings</NavLink>
             <NavLink to="/notifications">
               Notifications{unread > 0 ? " (" + unread + ")" : ""}
             </NavLink>

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { api } from "../services/api";
@@ -118,6 +118,15 @@ function Profile() {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(false);
+  const feedbackRef = useRef(null);
+
+  // Validation is shown beside Save Profile and scrolled into view,
+  // so it is visible even when the user is at the bottom of the form.
+  useEffect(() => {
+    if ((error || message) && feedbackRef.current) {
+      feedbackRef.current.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }, [error, message]);
 
   async function handleSubmit(e) {
     e.preventDefault();
@@ -172,16 +181,6 @@ function Profile() {
           : "No rating yet"}{" "}
         | Total sessions: {user.totalSessions}
       </p>
-      {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      )}
-      {message && (
-        <p className="success" role="status">
-          {message}
-        </p>
-      )}
       <form onSubmit={handleSubmit}>
         <label htmlFor="profile-name">Name</label>
         <input
@@ -246,6 +245,16 @@ function Profile() {
           Format: Day start-end, like Monday 18:00-20:00. End time should
           be after start time.
         </p>
+        {error && (
+          <p className="error" role="alert" ref={feedbackRef}>
+            {error}
+          </p>
+        )}
+        {message && (
+          <p className="success" role="status" ref={feedbackRef}>
+            {message}
+          </p>
+        )}
         <button className="btn btn-full" type="submit" disabled={loading}>
           {loading ? "Saving..." : "Save Profile"}
         </button>

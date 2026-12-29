@@ -1,6 +1,9 @@
 // All API calls go through this small helper.
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
 
+// Socket.io connects to backend root, without the /api part
+export const SOCKET_URL = API_URL.replace(/\/api\/?$/, "");
+
 async function request(path, options = {}) {
   const token = localStorage.getItem("meetconnect_token");
   const headers = { "Content-Type": "application/json" };

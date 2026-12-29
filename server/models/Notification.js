@@ -17,6 +17,7 @@ const notificationSchema = new mongoose.Schema(
         "session_rescheduled",
         "session_cancelled",
         "feedback_received",
+        "session_reminder",
       ],
       required: true,
     },
@@ -26,6 +27,11 @@ const notificationSchema = new mongoose.Schema(
       ref: "Session",
       default: null,
     },
+    // Live room code, so the notification can show a Join Now button
+    meetingCode: { type: String, default: "", trim: true, uppercase: true },
+    // For reminders: the session time this reminder was made for.
+    // Used to avoid creating the same reminder again and again.
+    reminderAt: { type: Date, default: null },
     isRead: { type: Boolean, default: false },
   },
   { timestamps: true }

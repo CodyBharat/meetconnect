@@ -1,4 +1,5 @@
-import { Routes, Route, Link } from "react-router-dom";
+import { useEffect } from "react";
+import { Routes, Route, Link, useLocation } from "react-router-dom";
 import Header from "./components/Header";
 import ProtectedRoute from "./components/ProtectedRoute";
 import Home from "./pages/Home";
@@ -11,13 +12,25 @@ import MySessions from "./pages/MySessions";
 import Profile from "./pages/Profile";
 import Notifications from "./pages/Notifications";
 import AiCoach from "./pages/AiCoach";
+import Meetings from "./pages/Meetings";
+import MeetingRoom from "./pages/MeetingRoom";
 import NotFound from "./pages/NotFound";
 import { useAuth } from "./context/AuthContext";
+
+// Every new page starts at the top, not where the last page was scrolled
+function ScrollToTop() {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [pathname]);
+  return null;
+}
 
 function App() {
   const { user, loading } = useAuth();
   return (
     <div className="app-shell">
+      <ScrollToTop />
       <Header />
       <main className="container">
         <Routes>
@@ -80,6 +93,15 @@ function App() {
               </ProtectedRoute>
             }
           />
+          <Route
+            path="/meetings"
+            element={
+              <ProtectedRoute>
+                <Meetings />
+              </ProtectedRoute>
+            }
+          />
+          <Route path="/meet/:code" element={<MeetingRoom />} />
           <Route path="*" element={<NotFound />} />
         </Routes>
       </main>
@@ -100,6 +122,7 @@ function App() {
             <Link to="/">Home</Link>
             <Link to="/peers">Find Peers</Link>
             <Link to="/ai-coach">AI Coach</Link>
+            <Link to="/meetings">Live Meetings</Link>
           </div>
           <div className="footer-links">
             <h3>Account</h3>

@@ -10,7 +10,11 @@ function FindPeers() {
   const [experience, setExperience] = useState("");
   const [loading, setLoading] = useState(true);
   // Filters that were actually applied, for showing the match reason
-  const [applied, setApplied] = useState({ skill: "", interest: "" });
+  const [applied, setApplied] = useState({
+    search: "",
+    skill: "",
+    interest: "",
+  });
   const [error, setError] = useState("");
 
   // filters is passed in, so Clear Filters can load with empty values
@@ -29,6 +33,7 @@ function FindPeers() {
       const res = await api.get("/users/peers?" + params.toString());
       setPeers(res.data);
       setApplied({
+        search: filters.search.trim(),
         skill: filters.skill.trim(),
         interest: filters.interest.trim(),
       });
@@ -55,6 +60,16 @@ function FindPeers() {
     setExperience("");
     loadPeers({ search: "", skill: "", interest: "", experience: "" });
   }
+
+  // Carry the applied search/filter to the profile page in the link,
+  // so the matching skill and interest chips stay highlighted there
+  const profileParams = new URLSearchParams();
+  if (applied.search) profileParams.append("search", applied.search);
+  if (applied.skill) profileParams.append("skill", applied.skill);
+  if (applied.interest) profileParams.append("interest", applied.interest);
+  const profileQuery = profileParams.toString()
+    ? "?" + profileParams.toString()
+    : "";
 
   return (
     <div>
@@ -164,8 +179,12 @@ function FindPeers() {
                 {(peer.skills || []).map((item, index) => (
                   <span
                     className={
-                      applied.skill &&
-                      item.toLowerCase() === applied.skill.toLowerCase()
+                      (applied.skill &&
+                        item.toLowerCase() === applied.skill.toLowerCase()) ||
+                      (applied.search &&
+                        item
+                          .toLowerCase()
+                          .includes(applied.search.toLowerCase()))
                         ? "tag tag-matched"
                         : "tag"
                     }
@@ -177,8 +196,13 @@ function FindPeers() {
                 {(peer.interests || []).map((item, index) => (
                   <span
                     className={
-                      applied.interest &&
-                      item.toLowerCase() === applied.interest.toLowerCase()
+                      (applied.interest &&
+                        item.toLowerCase() ===
+                          applied.interest.toLowerCase()) ||
+                      (applied.search &&
+                        item
+                          .toLowerCase()
+                          .includes(applied.search.toLowerCase()))
                         ? "tag tag-matched"
                         : "tag tag-interest"
                     }
@@ -196,7 +220,10 @@ function FindPeers() {
                   {applied.interest ? " interest: " + applied.interest : ""}
                 </p>
               )}
-              <Link className="btn btn-small" to={"/peers/" + peer.id}>
+              <Link
+                className="btn btn-small"
+                to={"/peers/" + peer.id + profileQuery}
+              >
                 View Profile
               </Link>
             </div>

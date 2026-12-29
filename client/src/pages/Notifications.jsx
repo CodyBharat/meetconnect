@@ -1,12 +1,22 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../services/api";
+import JoinNowButton from "../components/JoinNowButton";
+import { joinState, friendlyDateTime } from "../utils/meetingTime";
 
 function Notifications() {
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [savingId, setSavingId] = useState("");
+  const [now, setNow] = useState(new Date());
+
+  // Re-check the clock so a reminder stops offering Join Now
+  // as soon as its join window closes, without a page reload.
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), 30000);
+    return () => clearInterval(timer);
+  }, []);
 
   const loadItems = useCallback(async () => {
     setLoading(true);
@@ -81,28 +91,71 @@ function Notifications() {
           </div>
         </div>
       ) : (
-        items.map((item) => (
+        items.map((item) => {
+          const session =
+            item.relatedSession && typeof item.relatedSession === "object"
+              ? {
+                  ...item.relatedSession,
+                  meetingCode:
+                    item.relatedSession.meetingCode || item.meetingCode,
+                }
+              : null;
+          const state = session ? joinState(session.scheduledAt, now) : null;
+          const ended = !!(session && session.meetingEndedAt);
+          const live =
+            session &&
+            session.status === "accepted" &&
+            state.canJoin &&
+            !ended;
+          const closed =
+            session &&
+            session.status === "accepted" &&
+            (ended || state.state === "closed");
+          // The saved reminder text says "Tap Join Now". Once the
+          // window has closed there is no Join button, so do not
+          // keep telling the user to tap one.
+          const message = closed
+            ? item.message
+                .replace(/\s*Tap Join Now to enter the live room\.?\s*$/, "")
+                .replace(/\s*Join Now opens 15 minutes before the session\.?\s*$/, "")
+            : item.message;
+          return (
           <div
-            className={item.isRead ? "card" : "card card-unread"}
+            className={
+              live
+                ? "card card-reminder"
+                : item.isRead
+                  ? "card"
+                  : "card card-unread"
+            }
             key={item._id}
           >
-            <p>{item.message}</p>
+            <p>{message}</p>
+            {session && session.scheduledAt && (
+              <p className="muted">
+                Session time: {friendlyDateTime(session.scheduledAt)}
+              </p>
+            )}
             <p className="muted">
               {new Date(item.createdAt).toLocaleString()}
               {item.isRead ? "" : " | New"}
             </p>
-            {!item.isRead && (
-              <button
-                className="btn btn-small"
-                type="button"
-                onClick={() => markRead(item._id)}
-                disabled={savingId === item._id}
-              >
-                {savingId === item._id ? "Saving..." : "Mark as Read"}
-              </button>
-            )}
+            <div className="notification-actions">
+              {session && <JoinNowButton session={session} />}
+              {!item.isRead && (
+                <button
+                  className="btn btn-small"
+                  type="button"
+                  onClick={() => markRead(item._id)}
+                  disabled={savingId === item._id}
+                >
+                  {savingId === item._id ? "Saving..." : "Mark as Read"}
+                </button>
+              )}
+            </div>
           </div>
-        ))
+          );
+        })
       )}
     </div>
   );

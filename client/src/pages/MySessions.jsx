@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { api } from "../services/api";
+import JoinNowButton from "../components/JoinNowButton";
+import { joinState, friendlyDateTime } from "../utils/meetingTime";
 
 // Tell the header to refresh the unread notification count
 function notifyHeader() {
@@ -37,6 +39,9 @@ function MySessions() {
 
   useEffect(() => {
     loadSessions();
+    // Refresh every minute so Join Now and reminders appear on time
+    const timer = setInterval(loadSessions, 60000);
+    return () => clearInterval(timer);
   }, [loadSessions]);
 
   async function doAction(sessionId, path, body, successText, nextStatus) {
@@ -131,9 +136,25 @@ function MySessions() {
     );
   }
 
-  const upcoming = sessions.filter(
-    (s) => s.status === "requested" || s.status === "accepted"
-  );
+  const upcoming = sessions
+    .filter((s) => s.status === "requested" || s.status === "accepted")
+    .sort((a, b) => {
+      // Sessions that can be joined right now come first
+      const aJoin =
+        a.status === "accepted" &&
+        !a.meetingEndedAt &&
+        joinState(a.scheduledAt).canJoin
+          ? 0
+          : 1;
+      const bJoin =
+        b.status === "accepted" &&
+        !b.meetingEndedAt &&
+        joinState(b.scheduledAt).canJoin
+          ? 0
+          : 1;
+      if (aJoin !== bJoin) return aJoin - bJoin;
+      return new Date(a.scheduledAt) - new Date(b.scheduledAt);
+    });
   const past = sessions.filter(
     (s) =>
       s.status === "completed" ||
@@ -155,9 +176,13 @@ function MySessions() {
     const alreadyGaveFeedback =
       session.hasGivenFeedback === true || feedbackSent[session._id];
     const isFuture = new Date(session.scheduledAt) > new Date();
+    const live =
+      session.status === "accepted" &&
+      !session.meetingEndedAt &&
+      joinState(session.scheduledAt).canJoin;
 
     return (
-      <div className="card" key={session._id}>
+      <div className={live ? "card card-reminder" : "card"} key={session._id}>
         <div className="card-top">
           <h3>
             {session.topic} with {otherName}
@@ -166,7 +191,13 @@ function MySessions() {
             {session.status}
           </span>
         </div>
-        <p>{new Date(session.scheduledAt).toLocaleString()}</p>
+        <p>
+          {friendlyDateTime(session.scheduledAt)}
+          {session.meetingCode
+            ? " | Live room code: " + session.meetingCode
+            : ""}
+        </p>
+        <JoinNowButton session={session} />
         <p className="muted">
           {iAmRequester ? "You sent this request" : "Request received"}
           {session.message ? " | " + session.message : ""}
@@ -178,7 +209,7 @@ function MySessions() {
               target="_blank"
               rel="noreferrer"
             >
-              Join meeting
+              Join external meeting link
             </a>
           </p>
         )}
@@ -264,6 +295,14 @@ function MySessions() {
         {session.status === "accepted" && isFuture && (
           <p className="muted">
             You can mark this completed after the session time.
+          </p>
+        )}
+
+        {session.status === "cancelled" && (
+          <p className="muted">
+            This session was cancelled, so it will not happen
+            {isFuture ? ", even though its date is still in the future" : ""}
+            .
           </p>
         )}
 
@@ -399,10 +438,15 @@ function MySessions() {
         upcoming.map(renderSession)
       )}
 
-      <h2>Past</h2>
+      <h2>History</h2>
+      <p className="muted">
+        Completed, declined and cancelled sessions are shown here. A
+        cancelled session stays in History even if its date was still in
+        the future.
+      </p>
       {past.length === 0 ? (
         <div className="empty-state">
-          <p>No past sessions yet. Completed sessions will appear here.</p>
+          <p>No sessions in history yet. Completed sessions will appear here.</p>
         </div>
       ) : (
         past.map(renderSession)

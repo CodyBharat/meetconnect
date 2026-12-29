@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../services/api";
 
@@ -32,6 +32,15 @@ function ScheduleSession() {
   const [meetingLink, setMeetingLink] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const sendingRef = useRef(false); // stops a double submit
+  const errorRef = useRef(null);
+
+  // Bring the error into view, so it is not missed above the form
+  useEffect(() => {
+    if (error && errorRef.current) {
+      errorRef.current.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }, [error]);
 
   useEffect(() => {
     setPeerLoading(true);
@@ -44,6 +53,7 @@ function ScheduleSession() {
 
   async function handleSubmit(e) {
     e.preventDefault();
+    if (sendingRef.current) return;
     setError("");
     if (!peer) {
       setError("Peer details are not loaded yet. Please try again.");
@@ -57,6 +67,7 @@ function ScheduleSession() {
       setError("Please select a future date and time");
       return;
     }
+    sendingRef.current = true;
     setLoading(true);
     try {
       await api.post("/sessions", {
@@ -70,6 +81,7 @@ function ScheduleSession() {
     } catch (err) {
       setError(err.message);
     } finally {
+      sendingRef.current = false;
       setLoading(false);
     }
   }
@@ -112,17 +124,20 @@ function ScheduleSession() {
             again.
           </p>
         )}
-        {error && (
-          <p className="error" role="alert">
-            {error}
-          </p>
-        )}
-        <form onSubmit={handleSubmit}>
+        {/* Changing any field clears the old error, so no stale
+            banner stays after the user fixes the problem */}
+        {/* noValidate: the date/link checks run only when Send
+            Request is pressed, not while fields are being changed.
+            Changing any field above also clears the old error. */}
+        <form onSubmit={handleSubmit} noValidate>
           <label htmlFor="schedule-topic">Topic</label>
           <select
             id="schedule-topic"
             value={topic}
-            onChange={(e) => setTopic(e.target.value)}
+            onChange={(e) => {
+              setTopic(e.target.value);
+              setError("");
+            }}
             disabled={formDisabled}
           >
             <option value="DSA">DSA</option>
@@ -137,7 +152,10 @@ function ScheduleSession() {
             type="datetime-local"
             min={nowForInput()}
             value={dateTime}
-            onChange={(e) => setDateTime(e.target.value)}
+            onChange={(e) => {
+              setDateTime(e.target.value);
+              setError("");
+            }}
             disabled={formDisabled}
           />
           <p className="hint">Choose a future date and time.</p>
@@ -145,7 +163,10 @@ function ScheduleSession() {
           <textarea
             id="schedule-message"
             value={message}
-            onChange={(e) => setMessage(e.target.value)}
+            onChange={(e) => {
+              setMessage(e.target.value);
+              setError("");
+            }}
             placeholder="Hi, I want to practice React questions"
             rows="3"
             maxLength={500}
@@ -159,7 +180,10 @@ function ScheduleSession() {
             id="schedule-meeting-link"
             type="url"
             value={meetingLink}
-            onChange={(e) => setMeetingLink(e.target.value)}
+            onChange={(e) => {
+              setMeetingLink(e.target.value);
+              setError("");
+            }}
             placeholder="https://meet.google.com/..."
             maxLength={500}
             disabled={formDisabled}
@@ -168,6 +192,12 @@ function ScheduleSession() {
             Add a Google Meet or Zoom link if you have one. You can also
             decide this later with your peer.
           </p>
+          {/* Error sits just above the button the user just pressed */}
+          {error && (
+            <p className="error" role="alert" ref={errorRef}>
+              {error}
+            </p>
+          )}
           <button className="btn btn-full" type="submit" disabled={formDisabled}>
             {loading ? "Sending request..." : "Send Request"}
           </button>

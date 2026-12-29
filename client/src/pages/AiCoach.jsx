@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { api } from "../services/api";
 
 // Remove markdown marks so coach replies show as clean plain text
@@ -22,18 +22,29 @@ function AiCoach() {
   const [question, setQuestion] = useState("");
   const [chat, setChat] = useState([]);
   const [loading, setLoading] = useState(false);
+  // Synchronous guard: a double click, Enter + click, or a mode
+  // change mid-send can never send the same prompt twice. React
+  // state alone updates too late to stop the second submit.
+  const sendingRef = useRef(false);
   const [error, setError] = useState("");
 
   async function handleSend(e) {
     e.preventDefault();
+    if (sendingRef.current) return;
     setError("");
 
-    if ((mode === "doubt" || mode === "feedback") && !message.trim()) {
-      setError("Please write your message first.");
+    // Checked only when Send is pressed, with a message that names
+    // the exact box that is empty
+    if (mode === "feedback" && !question.trim()) {
+      setError("Please write the interview question first.");
       return;
     }
-    if (mode === "feedback" && !question.trim()) {
-      setError("Please write the question also, so the coach can check properly.");
+    if (mode === "feedback" && !message.trim()) {
+      setError("Please write your answer first.");
+      return;
+    }
+    if (mode === "doubt" && !message.trim()) {
+      setError("Please write your doubt first.");
       return;
     }
 
@@ -44,6 +55,7 @@ function AiCoach() {
           ? "Question: " + question.trim() + "\nMy answer: " + message.trim()
           : message.trim();
 
+    sendingRef.current = true;
     // Functional update, so we never append to an old copy of the chat
     setChat((old) => [...old, { from: "user", text: userText }]);
     setLoading(true);
@@ -69,6 +81,7 @@ function AiCoach() {
       // The user's message stays in the chat; only the reply failed.
       setError(err.message);
     } finally {
+      sendingRef.current = false;
       setLoading(false);
     }
   }
@@ -122,18 +135,18 @@ function AiCoach() {
         {loading && <p className="muted">AI Coach is thinking...</p>}
       </div>
 
-      {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      )}
-
-      <form className="card" onSubmit={handleSend}>
+      {/* noValidate: validation runs only in handleSend, on Send,
+          never while the user is still picking a topic/mode */}
+      <form className="card" onSubmit={handleSend} noValidate>
         <label htmlFor="coach-topic">Topic</label>
         <select
           id="coach-topic"
+          disabled={loading}
           value={topic}
-          onChange={(e) => setTopic(e.target.value)}
+          onChange={(e) => {
+            setTopic(e.target.value);
+            setError("");
+          }}
         >
           <option>DSA</option>
           <option>React</option>
@@ -145,8 +158,12 @@ function AiCoach() {
         <label htmlFor="coach-mode">What do you want?</label>
         <select
           id="coach-mode"
+          disabled={loading}
           value={mode}
-          onChange={(e) => setMode(e.target.value)}
+          onChange={(e) => {
+            setMode(e.target.value);
+            setError("");
+          }}
         >
           <option value="question">Practice question</option>
           <option value="doubt">Ask a doubt</option>
@@ -158,9 +175,13 @@ function AiCoach() {
             <label htmlFor="coach-question">Interview question</label>
             <textarea
               id="coach-question"
+              disabled={loading}
               rows="2"
               value={question}
-              onChange={(e) => setQuestion(e.target.value)}
+              onChange={(e) => {
+                setQuestion(e.target.value);
+                setError("");
+              }}
               maxLength={1000}
               placeholder="Write the interview question here"
             />
@@ -174,9 +195,13 @@ function AiCoach() {
             </label>
             <textarea
               id="coach-message"
+              disabled={loading}
               rows="4"
               value={message}
-              onChange={(e) => setMessage(e.target.value)}
+              onChange={(e) => {
+                setMessage(e.target.value);
+                setError("");
+              }}
               maxLength={2000}
               placeholder={
                 mode === "doubt"
@@ -188,6 +213,12 @@ function AiCoach() {
           </>
         )}
 
+        {/* Error sits just above the Send button */}
+        {error && (
+          <p className="error" role="alert">
+            {error}
+          </p>
+        )}
         <button className="btn btn-full" type="submit" disabled={loading}>
           {loading ? "Sending..." : "Send"}
         </button>

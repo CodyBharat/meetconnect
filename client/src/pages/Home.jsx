@@ -1,38 +1,85 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { api } from "../services/api";
+import JoinNowButton from "../components/JoinNowButton";
+import {
+  joinState,
+  friendlyDateTime,
+  JOIN_LATE_MINUTES,
+} from "../utils/meetingTime";
 
 function Home() {
   const { user } = useAuth();
   const [sessions, setSessions] = useState([]);
   const [sessionsError, setSessionsError] = useState("");
   const [sessionsLoading, setSessionsLoading] = useState(false);
+  const [meetings, setMeetings] = useState([]);
 
-  useEffect(() => {
-    if (!user) return;
-    setSessionsLoading(true);
-    setSessionsError("");
+  const loadSessions = useCallback(() => {
     api
       .get("/sessions")
       .then((res) => {
         const now = new Date();
-        // Upcoming = accepted or requested, and still in the future.
-        // Soonest first, show only the first 3.
+        // Show future sessions AND accepted sessions that started up
+        // to 60 minutes ago, so Join Now is still visible if the user
+        // is late. Sessions that can be joined right now come first.
+        const windowStart = new Date(
+          now.getTime() - JOIN_LATE_MINUTES * 60 * 1000
+        );
         const upcoming = res.data
           .filter(
             (s) =>
               (s.status === "accepted" || s.status === "requested") &&
-              new Date(s.scheduledAt) > now
+              new Date(s.scheduledAt) > windowStart
+          )
+          .sort((a, b) => {
+            const aJoin = joinState(a.scheduledAt, now).canJoin ? 0 : 1;
+            const bJoin = joinState(b.scheduledAt, now).canJoin ? 0 : 1;
+            if (aJoin !== bJoin) return aJoin - bJoin;
+            return new Date(a.scheduledAt) - new Date(b.scheduledAt);
+          })
+          .slice(0, 3);
+        setSessions(upcoming);
+        setSessionsError("");
+      })
+      .catch((err) => setSessionsError(err.message))
+      .finally(() => setSessionsLoading(false));
+  }, []);
+
+  useEffect(() => {
+    if (!user) return;
+    setSessionsLoading(true);
+    loadSessions();
+    // Refresh every minute so a session starting now appears as a reminder
+    const timer = setInterval(loadSessions, 60000);
+    return () => clearInterval(timer);
+  }, [user, loadSessions]);
+
+  // My scheduled live meetings, soonest first
+  useEffect(() => {
+    if (!user) return;
+    api
+      .get("/meetings/mine")
+      .then((res) => {
+        const now = new Date();
+        const windowStart = new Date(
+          now.getTime() - JOIN_LATE_MINUTES * 60 * 1000
+        );
+        const scheduled = (Array.isArray(res.data) ? res.data : [])
+          .filter(
+            (m) =>
+              m.scheduledAt &&
+              !m.endedAt &&
+              new Date(m.scheduledAt) > windowStart
           )
           .sort(
             (a, b) => new Date(a.scheduledAt) - new Date(b.scheduledAt)
           )
           .slice(0, 3);
-        setSessions(upcoming);
+        setMeetings(scheduled);
       })
-      .catch((err) => setSessionsError(err.message))
-      .finally(() => setSessionsLoading(false));
+      .catch(() => setMeetings([]));
   }, [user]);
 
   return (
@@ -145,8 +192,16 @@ function Home() {
                 requester._id === user.id
                   ? peer.name || "your peer"
                   : requester.name || "your peer";
+              const state = joinState(session.scheduledAt);
+              const live =
+                session.status === "accepted" &&
+                state.canJoin &&
+                !session.meetingEndedAt;
               return (
-                <div className="card" key={session._id}>
+                <div
+                  className={live ? "card card-reminder" : "card"}
+                  key={session._id}
+                >
                   <div className="card-top">
                     <p>
                       <strong>{session.topic}</strong> with {otherName}
@@ -156,12 +211,58 @@ function Home() {
                     </span>
                   </div>
                   <p className="muted">
-                    {new Date(session.scheduledAt).toLocaleString()}
+                    {friendlyDateTime(session.scheduledAt)}
+                    {session.meetingCode
+                      ? " | Live room code: " + session.meetingCode
+                      : ""}
                   </p>
+                  <JoinNowButton session={session} />
                 </div>
               );
             })
           )}
+        </section>
+      )}
+
+      {user && meetings.length > 0 && (
+        <section>
+          <h2>Your scheduled live meetings</h2>
+          {meetings.map((meeting) => {
+            const state = joinState(meeting.scheduledAt);
+            return (
+              <div
+                className={state.canJoin ? "card card-reminder" : "card"}
+                key={meeting.id}
+              >
+                <div className="card-top">
+                  <p>
+                    <strong>{meeting.title}</strong>
+                  </p>
+                  <span className="badge">{meeting.code}</span>
+                </div>
+                <p className="muted">
+                  Scheduled: {friendlyDateTime(meeting.scheduledAt)}
+                </p>
+                <p
+                  className={
+                    state.canJoin ? "join-label join-label-live" : "join-label"
+                  }
+                  role="status"
+                >
+                  {state.label}
+                </p>
+                {state.state === "closed" ? (
+                  <button className="btn btn-small" type="button" disabled>
+                    Join window closed
+                  </button>
+                ) : (
+                  <Link className="btn btn-small btn-join" to={"/meet/" + meeting.code}>
+                    {state.canJoin ? "Join Now" : "Open meeting"}
+                  </Link>
+                )}
+              </div>
+            );
+          })}
         </section>
       )}
     </div>

@@ -6,6 +6,7 @@ const userRoutes = require("./routes/users");
 const sessionRoutes = require("./routes/sessions");
 const notificationRoutes = require("./routes/notifications");
 const aiRoutes = require("./routes/ai");
+const meetingRoutes = require("./routes/meetings");
 
 const app = express();
 
@@ -61,6 +62,7 @@ app.use("/api/users", userRoutes);
 app.use("/api/sessions", sessionRoutes);
 app.use("/api/notifications", notificationRoutes);
 app.use("/api/ai", aiRoutes);
+app.use("/api/meetings", meetingRoutes);
 
 // For any unknown route
 app.use((req, res) => {
