@@ -81,7 +81,11 @@ function AiCoach() {
       setMessage("");
       setQuestion("");
     } catch (err) {
-      // The user's message stays in the chat; only the reply failed.
+      // Remove the failed bubble and put the text back in the form,
+      // so pressing Send again does not duplicate the same message.
+      setChat((old) => old.slice(0, -1));
+      if (mode !== "question") setMessage(message);
+      if (mode === "feedback") setQuestion(question);
       setError(err.message);
     } finally {
       sendingRef.current = false;
@@ -129,8 +133,8 @@ function AiCoach() {
             {item.text}
             {item.replyMode === "demo" && (
               <p className="muted">
-                Demo mode: live AI answers will start after the API key is
-                added.
+                Demo mode: this was not checked by live AI. Live AI
+                answers will start after the API key is added.
               </p>
             )}
           </div>

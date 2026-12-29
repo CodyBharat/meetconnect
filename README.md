@@ -19,7 +19,7 @@ Deployment: full Azure — frontend and backend are two Azure App Service web ap
 - Profile with headline, bio, skills, interests, experience and availability. After saving, the website takes the user to Find Peers
 - Find peers with search and filters
 - Match score out of 100 for every peer
-- Schedule mock interview on topics like DSA, React, HR, System Design and JavaScript
+- Schedule mock interview on topics like DSA, React, HR, System Design and JavaScript. If the chosen time is outside the peer availability, a clear warning asks for confirmation before sending or rescheduling
 - Accept, decline, reschedule, cancel and complete sessions. A session can be marked completed only after its scheduled time
 - Double booking check: sessions are 45 minutes, overlapping sessions are rejected
 - Feedback with rating after completed session
@@ -86,7 +86,7 @@ GEMINI_API_KEY=
 GEMINI_MODEL=gemini-3.8-flash
 ```
 
-Then add demo users and start server. Note: seed resets MeetConnect demo data in that database, so run it only for first setup or a full reset:
+Then add demo users and start server. Note: seed resets MeetConnect demo data in that database, including old live meetings, chat and shared code, so run it only for first setup or a full reset:
 
 ```
 npm run seed
@@ -167,7 +167,7 @@ If key is not added, demo mode works. Demo mode gives built-in practice question
 
 When a peer accepts a session, a live room is created for that session automatically. Both users see the room code, and Join Now appears 15 minutes before the session time on Home, My Sessions and Notifications. At session time it says starting now, and it stays available for 60 minutes after, so a late user can still join. Rescheduling moves the room to the new time and cancelling ends it. If the host ends the meeting, everyone in the room returns to the meeting lobby with Join already disabled as **Meeting ended** at once, with no reload needed (the `meeting-ended` Socket.io event updates the page state). Join also stays disabled on Home, My Sessions, Notifications, Live Meetings and the direct room link; loading those pages does not reopen it. Only an explicit reschedule to a new time opens the room again.
 
-Logged-in user can also create an instant or scheduled meeting from Live Meetings page and share the code or link. Scheduled meetings show date and time on Home and Live Meetings page, with a reminder highlight when it is time to join. Guest can open the link and join with only a name. Camera and microphone start off; the user switches them on before joining or inside the room. Switching the camera on in the lobby shows a private preview before joining, and the same stream is reused in the room. Instant meeting links expire after 2 hours, so old links show Expired with Join and Copy disabled instead of staying open forever. Sessions whose time has passed move to History as expired. Inside the room, WebRTC connects camera/microphone directly between browsers. Socket.io on the backend only passes connection signals, chat messages, shared code and host controls. Host can lock the room, mute everyone, remove a participant and end the meeting. Invalid or closed meeting links disable Join and Copy actions, validation messages appear beside their form, and phone layout keeps the header and call controls reachable without covering room content. Screen sharing replaces the camera video. Shared code editor supports JavaScript, Python, Java, C++ and HTML selection; Run button executes JavaScript and shares output with the room.
+Logged-in user can also create an instant or scheduled meeting from Live Meetings page and share the code or link. Scheduled meetings show date and time on Home and Live Meetings page, with a reminder highlight when it is time to join. Join opens 15 minutes before the scheduled time and closes 60 minutes after it; the invite link can still be copied before that. Guest can open the link and join with only a name. Camera and microphone start off; the user switches them on before joining or inside the room. Switching the camera on in the lobby shows a private preview before joining, and the same stream is reused in the room. Instant meeting links expire after 2 hours, so old links show Expired with Join and Copy disabled instead of staying open forever. Sessions whose time has passed move to History as expired. Inside the room, WebRTC connects camera/microphone directly between browsers. Socket.io on the backend only passes connection signals, chat messages, shared code and host controls. Host can lock the room, mute everyone, remove a participant and end the meeting. Invalid or closed meeting links disable Join and Copy actions, validation messages appear beside their form, and phone layout keeps the header and call controls reachable without covering room content. Screen sharing replaces the camera video. Shared code editor supports JavaScript, Python, Java, C++ and HTML selection; Run button executes JavaScript and shares output with the room.
 
 ## Match Score
 
@@ -201,12 +201,14 @@ cd server
 npm test
 ```
 
-It has 117 tests. It tests health, register, login, wrong inputs, profile validation, peers and match score, session flow, overlapping double booking, feedback, rating, notifications, CORS, security headers, login rate limit, AI coach demo mode live meeting create/list/guest-code API, accepted-session live room, Join Now reminder, ended-meeting Join blocking, expired instant meetings, past-session expiry, and reschedule/cancel room sync. A second test file, `npm run test:socket`, has 16 Socket.io tests: join with camera/mic off by default, chat, code sync, signalling, repeated-join and second-tab participant de-duplication, non-host host-control rejection, leave, host end, blocked rejoin after the meeting ends, and blocked Join for expired instant and past scheduled meetings.
+It has 144 tests. It tests health, register, login, wrong inputs, profile validation, peers and match score, session flow, overlapping double booking, feedback, rating, notifications, CORS, security headers, login rate limit, AI coach demo mode live meeting create/list/guest-code API, accepted-session live room, Join Now reminder, ended-meeting Join blocking, expired instant meetings, past-session expiry, reschedule/cancel room sync, availability warning logic, duplicate tag removal, immediate notification badge update with server unread count, 30-second badge refresh and no-store API reads, invalid meeting link creating no session, IST notification timestamps, immediate reschedule card update, availability confirmation wording, ended-lobby message, scheduled meeting join window, peer email privacy, past scheduled meeting rejection, AI feedback question requirement, overlapping availability rejection, clean seed deleting old meetings, and Postman meeting coverage. A second test file, `npm run test:socket`, has 22 Socket.io tests: join with camera/mic off by default, chat saved before broadcast and present after leave/rejoin, code sync, signalling, repeated-join and second-tab participant de-duplication, non-host host-control rejection, leave, host end, blocked rejoin after the meeting ends, and blocked Join for expired instant, too-early scheduled and past scheduled meetings, allowed Join inside the scheduled window, chat acknowledgement, cross-room signalling block, and sharing state for later joiners.
 
 ## Future Scope
 
-- Meeting recording and playback
-- Whiteboard, breakout rooms, polls and meeting analytics
+- Meeting recording and playback (not built in this version)
+- Whiteboard, breakout rooms, polls and meeting analytics (not built)
+- Dark/light mode toggle and profile picture upload (not built)
+- Syntax highlighting in the shared code editor and running Python, Java, C++ or HTML code (editor supports writing those languages; Run executes JavaScript only)
 - TURN server for stronger video connection on strict networks
 - Email reminders before session
 - Calendar sync

@@ -1,13 +1,13 @@
 {
   "info": {
     "name": "MeetConnect API",
-    "description": "MeetConnect mock interview platform API by Bharat Sharma. Set baseUrl and token variables first.",
+    "description": "MeetConnect mock interview platform API by Bharat Sharma. Set baseUrl and token variables first. Default baseUrl is the live Azure backend.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
     {
       "key": "baseUrl",
-      "value": "http://localhost:5000"
+      "value": "https://meetconnect-api-bharat-b7gea4ajbvgydqhj.indiasouthcentral-01.azurewebsites.net"
     },
     {
       "key": "token",
@@ -521,7 +521,137 @@
         "description": "Topic: DSA/React/JavaScript/HR/System Design. Mode: question/doubt/feedback. Message needed for doubt and feedback.",
         "body": {
           "mode": "raw",
-          "raw": "{\n  \"topic\": \"React\",\n  \"mode\": \"question\",\n  \"message\": \"\"\n}"
+          "raw": "{\n  \"topic\": \"React\",\n  \"mode\": \"feedback\",\n  \"question\": \"What is state in React?\",\n  \"message\": \"State is data a component remembers.\"\n}"
+        }
+      }
+    },
+    {
+      "name": "Session Join Now Room",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/sessions/SESSION_ID_HERE/meeting-room",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "sessions",
+            "SESSION_ID_HERE",
+            "meeting-room"
+          ]
+        },
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{token}}",
+              "type": "string"
+            }
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "Create Live Meeting",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/meetings",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "meetings"
+          ]
+        },
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{token}}",
+              "type": "string"
+            }
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"title\": \"Mock interview practice\",\n  \"scheduledAt\": null\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "My Live Meetings",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/meetings/mine",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "meetings",
+            "mine"
+          ]
+        },
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{token}}",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Meeting Info by Code",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/meetings/MEETING_CODE_HERE",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "meetings",
+            "MEETING_CODE_HERE"
+          ]
         }
       }
     }

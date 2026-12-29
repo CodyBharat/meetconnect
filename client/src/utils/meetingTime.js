@@ -92,24 +92,56 @@ export function joinState(scheduledAt, now = new Date()) {
   };
 }
 
+// All shown times use India time (Asia/Kolkata), the same as the
+// reminder text made on the server, whatever timezone the
+// browser itself is set to. A UTC browser must not show UTC.
+const IST = "Asia/Kolkata";
+
+function istDateKey(date) {
+  return date.toLocaleDateString("en-CA", { timeZone: IST });
+}
+
+// "29 Dec 2026, 10:32 PM IST" for notification timestamps.
+export function notificationDateTime(value) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "Date not available";
+  return (
+    date.toLocaleString("en-IN", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+      hour12: true,
+      timeZone: IST,
+    }) + " IST"
+  );
+}
+
 // "Today 3:41 PM" / "Tomorrow 3:41 PM" / "29 Dec, 3:41 PM"
 export function friendlyDateTime(value) {
   const date = new Date(value);
-  const time = date.toLocaleTimeString([], {
+  if (Number.isNaN(date.getTime())) return "Date not available";
+  const time = date.toLocaleTimeString("en-IN", {
     hour: "numeric",
     minute: "2-digit",
+    hour12: true,
+    timeZone: IST,
   });
   const today = new Date();
-  const sameDay = (a, b) =>
-    a.getFullYear() === b.getFullYear() &&
-    a.getMonth() === b.getMonth() &&
-    a.getDate() === b.getDate();
-  const tomorrow = new Date(today);
-  tomorrow.setDate(today.getDate() + 1);
-  if (sameDay(date, today)) return "Today " + time;
-  if (sameDay(date, tomorrow)) return "Tomorrow " + time;
+  const tomorrow = new Date(today.getTime() + 24 * 60 * 60 * 1000);
+  if (istDateKey(date) === istDateKey(today)) return "Today " + time;
+  if (istDateKey(date) === istDateKey(tomorrow)) return "Tomorrow " + time;
+  const showYear =
+    date.toLocaleDateString("en-CA", { timeZone: IST, year: "numeric" }) !==
+    today.toLocaleDateString("en-CA", { timeZone: IST, year: "numeric" });
   return (
-    date.toLocaleDateString([], { day: "numeric", month: "short" }) +
+    date.toLocaleDateString("en-IN", {
+      day: "numeric",
+      month: "short",
+      ...(showYear ? { year: "numeric" } : {}),
+      timeZone: IST,
+    }) +
     ", " +
     time
   );

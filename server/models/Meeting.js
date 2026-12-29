@@ -25,4 +25,6 @@ const meetingSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+meetingSchema.index({ session: 1 });
+
 module.exports = mongoose.model("Meeting", meetingSchema);

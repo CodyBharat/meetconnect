@@ -40,9 +40,9 @@ function JoinNowButton({ session, showLabel = true }) {
     } catch (err) {
       if (/ended/i.test(err.message || "")) {
         setEnded(true);
-        setError(err.message);
+        setError("");
         setJoining(false);
-      } else if (session.meetingCode) {
+      } else if (session.meetingCode && !err.status) {
         // Room code is already known, open it directly
         navigate("/meet/" + session.meetingCode);
       } else {

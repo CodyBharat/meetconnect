@@ -82,7 +82,27 @@ function cleanAvailability(list) {
     }
     result.push({ day: cleanDay, startTime: cleanStart, endTime: cleanEnd });
   }
-  return result;
+  // Remove exact repeats and reject overlapping slots on one day,
+  // so availability shown to peers is never contradictory.
+  const unique = [];
+  for (const slot of result) {
+    const same = unique.some(
+      (item) =>
+        item.day === slot.day &&
+        item.startTime === slot.startTime &&
+        item.endTime === slot.endTime
+    );
+    if (same) continue;
+    const overlaps = unique.some(
+      (item) =>
+        item.day === slot.day &&
+        slot.startTime < item.endTime &&
+        item.startTime < slot.endTime
+    );
+    if (overlaps) return null;
+    unique.push(slot);
+  }
+  return unique;
 }
 
 // PUT /api/users/me - update my profile
@@ -157,16 +177,27 @@ router.put("/me", auth, async (req, res) => {
       if (cleanSlots === null) {
         return badRequest(
           res,
-          "Availability should have a valid day and start/end times, with end after start"
+          "Availability should have a valid day and start/end times, end after start, and no overlapping slots on the same day"
         );
       }
       updates.availability = cleanSlots;
     }
 
+    // A word already saved as a skill is not saved again as an
+    // interest, so peer cards never show the same tag twice.
+    const finalSkills = updates.skills || req.user.skills || [];
+    const finalInterests = updates.interests || req.user.interests || [];
+    const skillWords = new Set(
+      finalSkills.map((item) => String(item).trim().toLowerCase())
+    );
+    updates.interests = finalInterests.filter(
+      (item) => !skillWords.has(String(item).trim().toLowerCase())
+    );
+
     const user = req.user;
     Object.assign(user, updates);
     await user.save();
-    return res.json({ success: true, data: user.toPublicJSON() });
+    return res.json({ success: true, data: user.toPublicJSON(true) });
   } catch (error) {
     if (error.name === "ValidationError" || error.name === "CastError") {
       return badRequest(res, "Invalid profile data");

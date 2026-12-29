@@ -26,4 +26,8 @@ const feedbackSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+// One feedback per user per session, enforced by the database too,
+// so two fast clicks cannot create two feedback records.
+feedbackSchema.index({ session: 1, fromUser: 1 }, { unique: true });
+
 module.exports = mongoose.model("Feedback", feedbackSchema);

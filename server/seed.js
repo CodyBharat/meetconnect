@@ -5,6 +5,7 @@ const User = require("./models/User");
 const Session = require("./models/Session");
 const Feedback = require("./models/Feedback");
 const Notification = require("./models/Notification");
+const Meeting = require("./models/Meeting");
 
 // Demo users so Find Peers is never empty during checking.
 // All demo users have the same password: demo1234
@@ -76,7 +77,7 @@ const demoUsers = [
     headline: "Full stack developer",
     bio: "Happy to practice system design basics.",
     skills: ["React", "Node.js", "System Design", "MongoDB"],
-    interests: ["System Design", "Backend"],
+    interests: ["Backend"],
     experienceLevel: "3+ years",
     availability: [
       { day: "Thursday", startTime: "18:00", endTime: "20:00" },
@@ -195,7 +196,7 @@ const demoUsers = [
     headline: "Full stack developer, MERN projects",
     bio: "Open for full stack and system design practice.",
     skills: ["React", "Node.js", "MongoDB", "System Design"],
-    interests: ["Web Development", "System Design"],
+    interests: ["Web Development"],
     experienceLevel: "1-2 years",
     availability: [
       { day: "Friday", startTime: "19:00", endTime: "21:00" },
@@ -243,6 +244,9 @@ async function seedData() {
   await Session.deleteMany({});
   await Feedback.deleteMany({});
   await Notification.deleteMany({});
+  // Old live rooms, chat and code also go, so a clean seed is
+  // really clean for screenshots and the submission video.
+  await Meeting.deleteMany({});
 
   const passwordHash = await bcrypt.hash("demo1234", 10);
   const usersWithPassword = demoUsers.map((user) => ({

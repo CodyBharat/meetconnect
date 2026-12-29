@@ -26,6 +26,7 @@ function Meetings() {
   const joinMessageRef = useRef(null);
   const listMessageRef = useRef(null);
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
   const [now, setNow] = useState(new Date());
 
   const loadMine = useCallback(() => {
@@ -67,6 +68,7 @@ function Meetings() {
   }, []);
 
   async function createMeeting(scheduled) {
+    if (busyRef.current) return;
     setCreateMessage("");
     setCreateMessageOk(false);
     if (!title.trim()) return setCreateMessage("Please give the meeting a title.");
@@ -74,6 +76,7 @@ function Meetings() {
     if (scheduled && new Date(when) <= new Date()) {
       return setCreateMessage("Please choose a future date and time for scheduled meeting.");
     }
+    busyRef.current = true;
     setBusy(true);
     try {
       const res = await api.post("/meetings", {
@@ -99,21 +102,27 @@ function Meetings() {
     } catch (error) {
       setCreateMessage(error.message);
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   }
 
   function joinMeeting(event) {
     event.preventDefault();
-    const code = joinCode.trim().toUpperCase();
+    const code = joinCode.trim().toUpperCase().replace(/\s+/g, "");
     if (!code) return setJoinMessage("Please enter meeting code.");
     navigate("/meet/" + code);
   }
 
-  function copyLink(code) {
+  async function copyLink(code) {
     const link = window.location.origin + "/meet/" + code;
-    if (navigator.clipboard) navigator.clipboard.writeText(link);
-    setListMessage("Meeting link copied: " + link);
+    try {
+      if (!navigator.clipboard) throw new Error("Clipboard unavailable");
+      await navigator.clipboard.writeText(link);
+      setListMessage("Meeting link copied: " + link);
+    } catch (error) {
+      setListMessage("Copy this meeting link: " + link);
+    }
   }
 
   // Upcoming scheduled meetings first (soonest on top), then the rest
@@ -139,10 +148,11 @@ function Meetings() {
         <section className="card">
           <h2>Create meeting</h2>
           <label htmlFor="meeting-title">Meeting title</label>
-          <input id="meeting-title" value={title} maxLength="100"
+          <input id="meeting-title" value={title} maxLength="100" disabled={busy}
             onChange={(e) => { setTitle(e.target.value); setCreateMessage(""); }} />
           <label htmlFor="meeting-when">Schedule for later (optional)</label>
-          <input id="meeting-when" type="datetime-local" value={when}
+          <input id="meeting-when" type="datetime-local" value={when} disabled={busy}
+            min={new Date().toISOString().slice(0, 16)}
             onChange={(e) => { setWhen(e.target.value); setCreateMessage(""); }} />
           <div className="button-row">
             <button className="btn" disabled={busy} onClick={() => createMeeting(false)}>
@@ -205,6 +215,7 @@ function Meetings() {
             const live = state && state.canJoin && !meeting.endedAt && !expired;
             const closed =
               !!meeting.endedAt || expired || (state && state.state === "closed");
+            const tooEarly = !closed && state && state.state === "upcoming";
             return (
             <article
               className={live ? "card card-reminder" : "card"}
@@ -226,7 +237,7 @@ function Meetings() {
                   Create a new meeting to meet again.
                 </p>
               )}
-              {state && !meeting.endedAt && (
+              {state && !meeting.endedAt && !expired && (
                 <p
                   className={live ? "join-label join-label-live" : "join-label"}
                   role="status"
@@ -235,13 +246,15 @@ function Meetings() {
                 </p>
               )}
               <div className="button-row">
-                {closed ? (
+                {closed || tooEarly ? (
                   <button className="btn btn-small" type="button" disabled>
                     {meeting.endedAt
                       ? "Meeting ended"
                       : expired
                         ? "Meeting expired"
-                        : "Join window closed"}
+                        : tooEarly
+                          ? "Join opens 15 minutes before"
+                          : "Join window closed"}
                   </button>
                 ) : (
                   <Link className="btn btn-small btn-join" to={"/meet/" + meeting.code}>

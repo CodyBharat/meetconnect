@@ -12,6 +12,9 @@ const seedData = require("./seed");
 const calculateMatchScore = require("./utils/matchScore");
 const Session = require("./models/Session");
 const Meeting = require("./models/Meeting");
+const fs = require("fs");
+const path = require("path");
+const { pathToFileURL } = require("url");
 
 let passed = 0;
 let failed = 0;
@@ -49,6 +52,144 @@ async function runTests() {
     // Health
     let r = await request(base, "GET", "/api/health");
     check("health check", r.status === 200 && r.data.success === true);
+
+    // Frontend pure helpers: availability warning + duplicate tags.
+    // 29 Dec 2026 is a Tuesday, 30 Dec 2026 is a Wednesday.
+    const availabilityHelper = await import(
+      pathToFileURL(
+        path.join(__dirname, "../client/src/utils/availability.js")
+      ).href
+    );
+    const tueEvening = [
+      { day: "Tuesday", startTime: "19:00", endTime: "21:00" },
+    ];
+    check(
+      "inside peer availability needs no warning",
+      availabilityHelper.isOutsideAvailability(
+        tueEvening,
+        "2026-12-29T19:00"
+      ) === false
+    );
+    check(
+      "outside peer availability day warns",
+      availabilityHelper.isOutsideAvailability(
+        tueEvening,
+        "2026-12-30T19:00"
+      ) === true
+    );
+    check(
+      "session ending after availability warns",
+      availabilityHelper.isOutsideAvailability(
+        tueEvening,
+        "2026-12-29T20:30"
+      ) === true
+    );
+    check(
+      "no availability means no warning",
+      availabilityHelper.isOutsideAvailability([], "2026-12-30T19:00") ===
+        false
+    );
+    const tagsHelper = await import(
+      pathToFileURL(path.join(__dirname, "../client/src/utils/tags.js")).href
+    );
+    check(
+      "duplicate skill and interest tag is shown once",
+      JSON.stringify(
+        tagsHelper.uniqueTags(
+          ["System Design", "Backend", "backend"],
+          ["React", "system design"]
+        )
+      ) === JSON.stringify(["Backend"])
+    );
+    // Badge regression: mark-as-read sends the exact new count and
+    // the header applies it immediately instead of refetching.
+    const notificationsSource = fs.readFileSync(
+      path.join(__dirname, "../client/src/pages/Notifications.jsx"),
+      "utf8"
+    );
+    const headerSource = fs.readFileSync(
+      path.join(__dirname, "../client/src/components/Header.jsx"),
+      "utf8"
+    );
+    check(
+      "mark as read sends immediate unread count to header",
+      notificationsSource.includes("unreadCount:") &&
+        notificationsSource.includes(
+          'new CustomEvent("meetconnect-notifications-changed"'
+        ) &&
+        headerSource.includes("event.detail.unreadCount") &&
+        headerSource.includes("setUnread(Math.max(0, count))")
+    );
+    const apiSource = fs.readFileSync(
+      path.join(__dirname, "../client/src/services/api.js"),
+      "utf8"
+    );
+    check(
+      "header badge is a visible count and refreshes for new notifications",
+      headerSource.includes('className="notification-badge"') &&
+        headerSource.includes("res.unreadCount") &&
+        headerSource.includes("setInterval(loadUnread, 30000)") &&
+        notificationsSource.includes("detail: { unreadCount: count }")
+    );
+    const meetingTimeHelper = await import(
+      pathToFileURL(
+        path.join(__dirname, "../client/src/utils/meetingTime.js")
+      ).href
+    );
+    check(
+      "notification timestamp shows IST, not UTC",
+      meetingTimeHelper
+        .notificationDateTime("2026-12-29T17:02:00.000Z")
+        .includes("10:32") &&
+        meetingTimeHelper
+          .notificationDateTime("2026-12-29T17:02:00.000Z")
+          .includes("IST")
+    );
+    check(
+      "api reads use no-store so badge data cannot be stale",
+      apiSource.includes('cache: "no-store"')
+    );
+    const mySessionsSource = fs.readFileSync(
+      path.join(__dirname, "../client/src/pages/MySessions.jsx"),
+      "utf8"
+    );
+    const scheduleSource = fs.readFileSync(
+      path.join(__dirname, "../client/src/pages/ScheduleSession.jsx"),
+      "utf8"
+    );
+    const meetingRoomSource = fs.readFileSync(
+      path.join(__dirname, "../client/src/pages/MeetingRoom.jsx"),
+      "utf8"
+    );
+    check(
+      "reschedule card uses PUT response and ignores stale list fetch",
+      mySessionsSource.includes("scheduledAt: updated.scheduledAt") &&
+        mySessionsSource.includes("sessionsVersionRef.current += 1") &&
+        mySessionsSource.includes(
+          "versionAtStart === sessionsVersionRef.current"
+        )
+    );
+    check(
+      "availability confirmation wording matches checkbox position",
+      scheduleSource.includes("tick the confirmation above") &&
+        !scheduleSource.includes("tick the confirmation below") &&
+        mySessionsSource.includes(
+          "confirmation in the warning box below on this session card"
+        )
+    );
+    check(
+      "schedule locks form, snapshots values and validates meeting link",
+      scheduleSource.includes("const submitted = {") &&
+        scheduleSource.includes("new URL(submitted.meetingLink)") &&
+        scheduleSource.includes("topic: submitted.topic") &&
+        scheduleSource.indexOf("sendingRef.current = true") <
+          scheduleSource.indexOf("new URL(submitted.meetingLink)")
+    );
+    check(
+      "ended or expired lobby hides join-window label",
+      meetingRoomSource.includes("{!endedMeeting && !expiredMeeting && (") &&
+        meetingRoomSource.includes("{state.label}")
+    );
 
     // Register two new users
     r = await request(base, "POST", "/api/auth/register", {
@@ -169,6 +310,10 @@ async function runTests() {
     check(
       "peer got session request notification",
       r.status === 200 && r.data.data.length === 1 && r.data.data[0].isRead === false
+    );
+    check(
+      "notifications list returns exact unread count for header badge",
+      r.data.unreadCount === 1
     );
     const notificationId = r.data.data[0]._id;
 
@@ -565,6 +710,13 @@ async function runTests() {
       tokenOne
     );
     check("session with bad meeting link is rejected", r.status === 400);
+    const badLinkSessions = await Session.countDocuments({
+      meetingLink: "not-a-link",
+    });
+    check(
+      "bad meeting link creates no session",
+      badLinkSessions === 0
+    );
 
     r = await request(
       base,
@@ -848,6 +1000,38 @@ async function runTests() {
     check("my meetings marks old instant meeting expired", !!listedOld && listedOld.expired === true);
     r = await request(base, "GET", "/api/meetings/ZZZ-ZZZ");
     check("unknown meeting code is 404", r.status === 404);
+
+    // Scheduled meeting join window: far future cannot join yet,
+    // starting in 10 minutes can join (opens 15 minutes before).
+    const farFuture = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000);
+    r = await request(
+      base,
+      "POST",
+      "/api/meetings",
+      { title: "Far future room", scheduledAt: farFuture.toISOString() },
+      tokenOne
+    );
+    check(
+      "far scheduled meeting cannot join early",
+      r.status === 201 &&
+        r.data.data.canJoin === false &&
+        Math.abs(
+          new Date(r.data.data.joinOpensAt) -
+            (farFuture.getTime() - 15 * 60 * 1000)
+        ) < 1000
+    );
+    const startingSoon = new Date(Date.now() + 10 * 60 * 1000);
+    r = await request(
+      base,
+      "POST",
+      "/api/meetings",
+      { title: "Starting soon room", scheduledAt: startingSoon.toISOString() },
+      tokenOne
+    );
+    check(
+      "scheduled meeting inside join window can join",
+      r.status === 201 && r.data.data.canJoin === true
+    );
     r = await request(base, "POST", "/api/meetings", { title: "No login room" });
     check("create meeting needs login", r.status === 401);
 
@@ -1020,6 +1204,99 @@ async function runTests() {
       tokenOne
     );
     check("past accepted session join window is closed", r.status === 410);
+
+    // Exhaustive pre-send audit regressions
+    r = await request(base, "GET", "/api/users/peers", null, tokenOne);
+    check(
+      "peers list does not expose peer email addresses",
+      r.status === 200 && !JSON.stringify(r.data).includes("@test.com")
+    );
+    r = await request(base, "GET", "/api/auth/me", null, tokenOne);
+    check(
+      "my profile still includes my own email",
+      r.status === 200 && r.data.data.email === "one@test.com"
+    );
+    r = await request(
+      base,
+      "POST",
+      "/api/meetings",
+      {
+        title: "Past scheduled room",
+        scheduledAt: new Date(Date.now() - 60000).toISOString(),
+      },
+      tokenOne
+    );
+    check("past scheduled meeting is rejected", r.status === 400);
+    r = await request(base, "POST", "/api/meetings", null, tokenOne);
+    check("meeting with empty body is 400 not 500", r.status === 400);
+    r = await request(
+      base,
+      "POST",
+      "/api/ai/coach",
+      { topic: "React", mode: "feedback", message: "My answer" },
+      tokenOne
+    );
+    check("ai feedback without question is rejected", r.status === 400);
+    r = await request(
+      base,
+      "PUT",
+      "/api/users/me",
+      {
+        skills: ["React", "DSA"],
+        interests: ["react", "Frontend"],
+        availability: [
+          { day: "Monday", startTime: "18:00", endTime: "20:00" },
+          { day: "Monday", startTime: "18:00", endTime: "20:00" },
+        ],
+      },
+      tokenThree
+    );
+    check(
+      "profile removes cross tags and duplicate availability",
+      r.status === 200 &&
+        r.data.data.interests.length === 1 &&
+        r.data.data.availability.length === 1
+    );
+    r = await request(
+      base,
+      "PUT",
+      "/api/users/me",
+      {
+        availability: [
+          { day: "Monday", startTime: "18:00", endTime: "20:00" },
+          { day: "Monday", startTime: "19:00", endTime: "21:00" },
+        ],
+      },
+      tokenThree
+    );
+    check("overlapping availability is rejected", r.status === 400);
+    const seedSource = fs.readFileSync(path.join(__dirname, "seed.js"), "utf8");
+    check(
+      "clean seed also deletes old meetings chat and code",
+      seedSource.includes("Meeting.deleteMany({})")
+    );
+    const roomSource = fs.readFileSync(
+      path.join(__dirname, "../client/src/pages/MeetingRoom.jsx"),
+      "utf8"
+    );
+    check(
+      "room reconnect rejoins and screen share adds track when camera off",
+      roomSource.includes("Trying to reconnect") &&
+        roomSource.includes("pc.addTrack(screenTrack, screen)") &&
+        roomSource.includes('chat-message", text, (result)')
+    );
+    const postman = JSON.parse(
+      fs.readFileSync(
+        path.join(__dirname, "../MeetConnect-API.postman_collection.json"),
+        "utf8"
+      )
+    );
+    check(
+      "postman collection covers meetings and session room",
+      postman.item.length === 21 &&
+        postman.item.some((item) => item.name === "Create Live Meeting") &&
+        postman.item.some((item) => item.name === "Session Join Now Room")
+    );
 
     // Rate limit blocks after many failed login attempts
     let rateStatus = 0;

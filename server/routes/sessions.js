@@ -25,13 +25,19 @@ const statuses = [
 // Small helper to create a notification. meetingCode is optional;
 // when present, the notification shows a Join Now button.
 async function notify(userId, type, message, sessionId, meetingCode) {
-  await Notification.create({
+  // A notification failure must not turn a completed session
+  // action into a 500 error after the session already changed.
+  try {
+    await Notification.create({
     user: userId,
     type,
     message,
     relatedSession: sessionId,
-    meetingCode: meetingCode || "",
-  });
+      meetingCode: meetingCode || "",
+    });
+  } catch (error) {
+    console.log("Notification could not be created", error.message);
+  }
 }
 
 // Find a session by id. A wrong-format id gives null, not an error.
@@ -223,8 +229,8 @@ router.get("/", auth, async (req, res) => {
       query.status = status;
     }
     const sessions = await Session.find(query)
-      .populate("requester", "name email headline averageRating")
-      .populate("peer", "name email headline averageRating")
+      .populate("requester", "name headline averageRating availability")
+      .populate("peer", "name headline averageRating availability")
       .sort({ scheduledAt: 1 });
 
     // Tell the frontend which sessions I already gave feedback for,
@@ -297,13 +303,28 @@ router.put("/:id/respond", auth, async (req, res) => {
       });
     }
 
-    session.status = action === "accept" ? "accepted" : "declined";
-    await session.save();
+    // Change status in one step. If cancel/reschedule happened at
+    // the same moment, only one action wins and the other gets a
+    // clear message instead of overwriting the newer state.
+    const updatedSession = await Session.findOneAndUpdate(
+      { _id: session._id, status: "requested" },
+      { status: action === "accept" ? "accepted" : "declined" },
+      { new: true }
+    );
+    if (!updatedSession) {
+      return res.status(400).json({
+        success: false,
+        message: "This session was just changed. Please refresh and try again.",
+      });
+    }
+    session.status = updatedSession.status;
+    session.meetingCode = updatedSession.meetingCode;
 
     if (action === "accept") {
       // Create the live room now, so both users get the code and the
       // Join Now button can open it at session time.
       const meeting = await ensureSessionRoom(session);
+      session.meetingCode = meeting.code;
       const when = formatTime(session.scheduledAt);
       await notify(
         session.requester,
@@ -434,8 +455,23 @@ router.put("/:id/reschedule", auth, async (req, res) => {
       return res.status(400).json({ success: false, message: clashMessage });
     }
 
-    session.scheduledAt = date;
-    await session.save();
+    const updatedSession = await Session.findOneAndUpdate(
+      {
+        _id: session._id,
+        status: session.status,
+        scheduledAt: session.scheduledAt,
+      },
+      { scheduledAt: date },
+      { new: true }
+    );
+    if (!updatedSession) {
+      return res.status(400).json({
+        success: false,
+        message: "This session was just changed. Please refresh and try again.",
+      });
+    }
+    session.scheduledAt = updatedSession.scheduledAt;
+    session.meetingCode = updatedSession.meetingCode;
 
     // Move the live room to the new time as well
     let meetingCode = "";
@@ -444,6 +480,7 @@ router.put("/:id/reschedule", auth, async (req, res) => {
         reopenEnded: true,
       });
       meetingCode = meeting.code;
+      session.meetingCode = meeting.code;
     }
 
     await notify(
@@ -485,8 +522,19 @@ router.put("/:id/cancel", auth, async (req, res) => {
         message: "This session cannot be cancelled now",
       });
     }
-    session.status = "cancelled";
-    await session.save();
+    const updatedSession = await Session.findOneAndUpdate(
+      { _id: session._id, status: { $in: ["requested", "accepted"] } },
+      { status: "cancelled" },
+      { new: true }
+    );
+    if (!updatedSession) {
+      return res.status(400).json({
+        success: false,
+        message: "This session was just changed. Please refresh and try again.",
+      });
+    }
+    session.status = updatedSession.status;
+    session.meetingCode = updatedSession.meetingCode;
     await endSessionRoom(session);
 
     await notify(
@@ -627,15 +675,26 @@ router.post("/:id/feedback", auth, async (req, res) => {
     }
 
     const toUserId = otherUserId(session, req.user._id);
-    const feedback = await Feedback.create({
+    let feedback;
+    try {
+      feedback = await Feedback.create({
       session: session._id,
       fromUser: req.user._id,
       toUser: toUserId,
       rating: cleanRating,
       strengths: (strengths || "").trim(),
       improvements: (improvements || "").trim(),
-      comments: (comments || "").trim(),
-    });
+        comments: (comments || "").trim(),
+      });
+    } catch (error) {
+      if (error.code === 11000) {
+        return res.status(400).json({
+          success: false,
+          message: "You already gave feedback for this session",
+        });
+      }
+      throw error;
+    }
 
     // Update the other user's average rating. ratingCount says how many
     // ratings the old average is made from, so a demo user's seeded

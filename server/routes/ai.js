@@ -67,7 +67,7 @@ async function askGemini(topic, mode, message, question) {
   const model = process.env.GEMINI_MODEL || "gemini-3.8-flash";
   const url =
     "https://generativelanguage.googleapis.com/v1beta/models/" +
-    model +
+    encodeURIComponent(model) +
     ":generateContent";
 
   let task = "";
@@ -132,6 +132,20 @@ async function askGemini(topic, mode, message, question) {
   }
 }
 
+// Small per-user limit so one account cannot use all AI quota
+// by pressing Send again and again.
+const aiRequests = new Map();
+function aiRateLimited(userId) {
+  const now = Date.now();
+  const recent = (aiRequests.get(String(userId)) || []).filter(
+    (time) => now - time < 60 * 1000
+  );
+  if (recent.length >= 10) return true;
+  recent.push(now);
+  aiRequests.set(String(userId), recent);
+  return false;
+}
+
 // POST /api/ai/coach - AI Interview Coach (login required)
 router.post("/coach", auth, async (req, res) => {
   const body = req.body || {};
@@ -165,6 +179,11 @@ router.post("/coach", auth, async (req, res) => {
       .status(400)
       .json({ success: false, message: "Please select a valid mode" });
   }
+  if (mode === "feedback" && !question) {
+    return res
+      .status(400)
+      .json({ success: false, message: "Please write the interview question first" });
+  }
   if ((mode === "doubt" || mode === "feedback") && !message) {
     return res
       .status(400)
@@ -176,6 +195,13 @@ router.post("/coach", auth, async (req, res) => {
       .json({ success: false, message: "Message is too long" });
   }
 
+  if (aiRateLimited(req.user._id)) {
+    return res.status(429).json({
+      success: false,
+      message: "Too many AI requests. Please wait one minute and try again.",
+    });
+  }
+
   // No API key yet: honest demo mode with built-in questions.
   if (!process.env.GEMINI_API_KEY) {
     let reply = "";
@@ -184,7 +210,8 @@ router.post("/coach", auth, async (req, res) => {
       reply = list[Math.floor(Math.random() * list.length)];
     } else {
       reply =
-        "This is demo mode. Live AI answers will start after the API key is added. " +
+        "This is demo mode, so your text was not checked by live AI. " +
+        "Live AI answers will start after the API key is added. " +
         demoTips[topic];
     }
     return res.json({ success: true, data: { reply, mode: "demo" } });

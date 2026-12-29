@@ -17,8 +17,14 @@ function Login() {
   const [loading, setLoading] = useState(false);
 
   // Page the user wanted before login (set by ProtectedRoute), else Find Peers
+  const wanted =
+    location.state && typeof location.state.from === "string"
+      ? location.state.from
+      : "";
   const from =
-    location.state && location.state.from ? location.state.from : "/peers";
+    wanted.startsWith("/") && !wanted.startsWith("/login") && !wanted.startsWith("/register")
+      ? wanted
+      : "/peers";
 
   // Already logged in? No need to show the login form again.
   if (!authLoading && user) {
@@ -66,7 +72,7 @@ function Login() {
           type="email"
           autoComplete="email"
           value={email}
-          onChange={(e) => setEmail(e.target.value)}
+          onChange={(e) => { setEmail(e.target.value); setError(""); }}
           placeholder="you@example.com"
           disabled={loading}
         />
@@ -76,7 +82,7 @@ function Login() {
           type="password"
           autoComplete="current-password"
           value={password}
-          onChange={(e) => setPassword(e.target.value)}
+          onChange={(e) => { setPassword(e.target.value); setError(""); }}
           placeholder="Your password"
           disabled={loading}
         />

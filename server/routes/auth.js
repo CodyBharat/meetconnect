@@ -81,7 +81,7 @@ router.post("/register", authRateLimit, async (req, res) => {
 
     return res.status(201).json({
       success: true,
-      data: { token: makeToken(user), user: user.toPublicJSON() },
+      data: { token: makeToken(user), user: user.toPublicJSON(true) },
     });
   } catch (error) {
     // Two register requests at the same time can hit the unique email index
@@ -132,7 +132,7 @@ router.post("/login", authRateLimit, async (req, res) => {
 
     return res.json({
       success: true,
-      data: { token: makeToken(user), user: user.toPublicJSON() },
+      data: { token: makeToken(user), user: user.toPublicJSON(true) },
     });
   } catch (error) {
     return res
@@ -143,7 +143,7 @@ router.post("/login", authRateLimit, async (req, res) => {
 
 // GET /api/auth/me
 router.get("/me", auth, (req, res) => {
-  return res.json({ success: true, data: req.user.toPublicJSON() });
+  return res.json({ success: true, data: req.user.toPublicJSON(true) });
 });
 
 module.exports = router;

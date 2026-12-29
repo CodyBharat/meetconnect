@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { api } from "../services/api";
@@ -8,6 +8,7 @@ import {
   friendlyDateTime,
   isSessionExpired,
 } from "../utils/meetingTime";
+import { isOutsideAvailability } from "../utils/availability";
 
 // Tell the header to refresh the unread notification count
 function notifyHeader() {
@@ -29,17 +30,42 @@ function MySessions() {
   const [feedbackSent, setFeedbackSent] = useState({});
   // Feedback error for each session, shown inside its own feedback box
   const [feedbackErrors, setFeedbackErrors] = useState({});
+  const [outsideAcknowledged, setOutsideAcknowledged] = useState({});
+  // Increased after every successful action. A list request that
+  // started before the action must not overwrite the newer card
+  // state when its older response arrives afterwards.
+  const sessionsVersionRef = useRef(0);
+  const feedbackBannerRef = useRef(null);
+  const [loadFailed, setLoadFailed] = useState(false);
 
   const loadSessions = useCallback(async () => {
+    const versionAtStart = sessionsVersionRef.current;
     try {
       const res = await api.get("/sessions");
-      setSessions(res.data);
+      if (versionAtStart === sessionsVersionRef.current) {
+        setSessions(Array.isArray(res.data) ? res.data : []);
+        setLoadFailed(false);
+      }
     } catch (err) {
-      setError(err.message);
+      if (versionAtStart === sessionsVersionRef.current) {
+        setError(err.message);
+        setLoadFailed(true);
+      }
     } finally {
       setLoading(false);
     }
   }, []);
+
+  // Action success/error is at the top; bring it into view so a
+  // card action far down the page never looks like nothing happened.
+  useEffect(() => {
+    if ((error || message) && feedbackBannerRef.current) {
+      feedbackBannerRef.current.scrollIntoView({
+        behavior: "smooth",
+        block: "center",
+      });
+    }
+  }, [error, message]);
 
   useEffect(() => {
     loadSessions();
@@ -49,26 +75,48 @@ function MySessions() {
   }, [loadSessions]);
 
   async function doAction(sessionId, path, body, successText, nextStatus) {
-    if (busyId) return;
+    if (busyId) return false;
     setError("");
     setMessage("");
     setBusyId(sessionId);
     try {
-      await api.put(path, body);
-      // Update this card at once, so it moves to the right list
-      // without waiting for a page reload
-      if (nextStatus) {
-        setSessions((old) =>
-          old.map((item) =>
-            item._id === sessionId ? { ...item, status: nextStatus } : item
-          )
-        );
-      }
+      const res = await api.put(path, body);
+      const updated = (res && res.data) || {};
+      // The PUT response is the newest truth. Merge its changed
+      // fields into the existing populated card at once, so a
+      // rescheduled date is correct immediately and does not wait
+      // for (or get overwritten by) a list refetch.
+      sessionsVersionRef.current += 1;
+      setSessions((old) =>
+        old.map((item) =>
+          item._id === sessionId
+            ? {
+                ...item,
+                ...(updated.scheduledAt
+                  ? { scheduledAt: updated.scheduledAt }
+                  : {}),
+                ...(updated.meetingCode
+                  ? { meetingCode: updated.meetingCode }
+                  : {}),
+                status: nextStatus || updated.status || item.status,
+              }
+            : item
+        )
+      );
       setMessage(successText);
+      // A refresh failure after a successful action must not replace
+      // the success message with a contradictory error banner.
+      const versionBeforeRefresh = sessionsVersionRef.current;
       await loadSessions();
+      if (sessionsVersionRef.current === versionBeforeRefresh) {
+        setError("");
+        setLoadFailed(false);
+      }
       notifyHeader();
+      return true;
     } catch (err) {
       setError(err.message);
+      return false;
     } finally {
       setBusyId("");
     }
@@ -86,12 +134,34 @@ function MySessions() {
       setMessage("");
       return;
     }
+    const other =
+      session.requester && session.requester._id === user.id
+        ? session.peer
+        : session.requester;
+    if (
+      isOutsideAvailability(other && other.availability, value) &&
+      !outsideAcknowledged[session._id]
+    ) {
+      setError(
+        "This time is outside " +
+          ((other && other.name) || "your peer") +
+          "'s availability. Please tick the confirmation in the warning box below on this session card, or choose a time inside availability."
+      );
+      setMessage("");
+      return;
+    }
     doAction(
       session._id,
       "/sessions/" + session._id + "/reschedule",
       { scheduledAt: new Date(value).toISOString() },
       "Session rescheduled"
-    );
+    ).then((done) => {
+      if (!done) return;
+      // Clear the used input and acknowledgement only after the
+      // server confirms, so the card shows the new saved time.
+      setNewTimes((old) => ({ ...old, [session._id]: "" }));
+      setOutsideAcknowledged((old) => ({ ...old, [session._id]: false }));
+    });
   }
 
   async function sendFeedback(sessionId) {
@@ -188,6 +258,12 @@ function MySessions() {
       session.hasGivenFeedback === true || feedbackSent[session._id];
     const isFuture = new Date(session.scheduledAt) > new Date();
     const expired = isSessionExpired(session);
+    const otherAvailability =
+      (iAmRequester ? peer.availability : requester.availability) || [];
+    const outsideAvailability = isOutsideAvailability(
+      otherAvailability,
+      newTimes[session._id]
+    );
     const live =
       session.status === "accepted" &&
       !expired &&
@@ -206,7 +282,9 @@ function MySessions() {
         </div>
         <p>
           {friendlyDateTime(session.scheduledAt)}
-          {session.meetingCode
+          {session.meetingCode &&
+          !expired &&
+          (session.status === "requested" || session.status === "accepted")
             ? " | Live room code: " + session.meetingCode
             : ""}
         </p>
@@ -226,7 +304,10 @@ function MySessions() {
           {iAmRequester ? "You sent this request" : "Request received"}
           {session.message ? " | " + session.message : ""}
         </p>
-        {session.meetingLink && (
+        {session.meetingLink &&
+          !expired &&
+          (session.status === "requested" ||
+            session.status === "accepted") && (
           <p>
             <a
               href={session.meetingLink}
@@ -335,14 +416,21 @@ function MySessions() {
           <div className="reschedule">
             <input
               type="datetime-local"
+              min={new Date().toISOString().slice(0, 16)}
+              disabled={busy}
               aria-label={"New date and time for session with " + otherName}
               value={newTimes[session._id] || ""}
-              onChange={(e) =>
+              onChange={(e) => {
                 setNewTimes((old) => ({
                   ...old,
                   [session._id]: e.target.value,
-                }))
-              }
+                }));
+                setOutsideAcknowledged((old) => ({
+                  ...old,
+                  [session._id]: false,
+                }));
+                setError("");
+              }}
             />
             <button
               className="btn btn-small btn-outline"
@@ -352,6 +440,30 @@ function MySessions() {
             >
               Reschedule
             </button>
+            {outsideAvailability && (
+              <div className="warning" role="alert">
+                <p>
+                  <strong>Outside {otherName}&rsquo;s availability.</strong>{" "}
+                  This 45-minute session does not fit their availability.
+                  You can still reschedule, but they may ask for another time.
+                </p>
+                <label className="acknowledge">
+                  <input
+                    type="checkbox"
+                    checked={!!outsideAcknowledged[session._id]}
+                    onChange={(e) => {
+                      setOutsideAcknowledged((old) => ({
+                        ...old,
+                        [session._id]: e.target.checked,
+                      }));
+                      setError("");
+                    }}
+                    disabled={busy}
+                  />
+                  I understand and still want to reschedule.
+                </label>
+              </div>
+            )}
           </div>
         )}
 
@@ -372,6 +484,7 @@ function MySessions() {
               <select
                 id={"rating-" + session._id}
                 value={fb.rating || ""}
+                disabled={busy}
                 onChange={(e) => {
                   updateFeedback(session._id, "rating", e.target.value);
                   setFeedbackErrors((old) => ({
@@ -395,6 +508,8 @@ function MySessions() {
                   updateFeedback(session._id, "strengths", e.target.value)
                 }
                 placeholder="What was good?"
+                maxLength={500}
+                disabled={busy}
               />
               <label htmlFor={"improvements-" + session._id}>
                 Areas to improve
@@ -406,6 +521,8 @@ function MySessions() {
                   updateFeedback(session._id, "improvements", e.target.value)
                 }
                 placeholder="What can be better?"
+                maxLength={500}
+                disabled={busy}
               />
               <label htmlFor={"comments-" + session._id}>Comments</label>
               <textarea
@@ -415,6 +532,8 @@ function MySessions() {
                   updateFeedback(session._id, "comments", e.target.value)
                 }
                 rows="2"
+                maxLength={1000}
+                disabled={busy}
               />
               <button
                 className="btn btn-small"
@@ -440,18 +559,26 @@ function MySessions() {
         Accept requests, reschedule, and give feedback after a session.
       </p>
       {error && (
-        <p className="error" role="alert">
+        <p className="error" role="alert" ref={feedbackBannerRef}>
           {error}
         </p>
       )}
       {message && (
-        <p className="success" role="status">
+        <p className="success" role="status" ref={feedbackBannerRef}>
           {message}
         </p>
       )}
+      {loadFailed && sessions.length === 0 && (
+        <div className="empty-state">
+          <p>Your sessions could not be loaded.</p>
+          <button className="btn" type="button" onClick={loadSessions}>
+            Try Again
+          </button>
+        </div>
+      )}
 
       <h2>Upcoming</h2>
-      {upcoming.length === 0 ? (
+      {loadFailed && sessions.length === 0 ? null : upcoming.length === 0 ? (
         <div className="empty-state">
           <p>No upcoming sessions.</p>
           <Link className="btn" to="/peers">
@@ -468,7 +595,7 @@ function MySessions() {
         here. A cancelled session stays in History even if its date was
         still in the future.
       </p>
-      {past.length === 0 ? (
+      {loadFailed && sessions.length === 0 ? null : past.length === 0 ? (
         <div className="empty-state">
           <p>No sessions in history yet. Completed sessions will appear here.</p>
         </div>

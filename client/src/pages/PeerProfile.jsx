@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { api } from "../services/api";
+import { uniqueTags } from "../utils/tags";
 
 function PeerProfile() {
   const { id } = useParams();
@@ -14,15 +15,25 @@ function PeerProfile() {
   const [peer, setPeer] = useState(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const requestVersionRef = useRef(0);
 
   const loadPeer = useCallback(() => {
+    const version = requestVersionRef.current + 1;
+    requestVersionRef.current = version;
     setLoading(true);
     setError("");
+    setPeer(null);
     api
       .get("/users/" + id)
-      .then((res) => setPeer(res.data))
-      .catch((err) => setError(err.message))
-      .finally(() => setLoading(false));
+      .then((res) => {
+        if (version === requestVersionRef.current) setPeer(res.data);
+      })
+      .catch((err) => {
+        if (version === requestVersionRef.current) setError(err.message);
+      })
+      .finally(() => {
+        if (version === requestVersionRef.current) setLoading(false);
+      });
   }, [id]);
 
   useEffect(() => {
@@ -73,18 +84,10 @@ function PeerProfile() {
     return false;
   }
   const hasMatchFilter = matchedSearch || matchedSkill || matchedInterest;
-  // No repeated tags, even if old saved data has a repeat
-  const dedupe = (list) => {
-    const seen = new Set();
-    return (list || []).filter((item) => {
-      const key = String(item).trim().toLowerCase();
-      if (!key || seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
-  };
-  const skills = dedupe(peer.skills);
-  const interests = dedupe(peer.interests);
+  // No repeated tags, even if old saved data has a repeat. A word
+  // already shown as a skill is not shown again as an interest.
+  const skills = uniqueTags(peer.skills);
+  const interests = uniqueTags(peer.interests, peer.skills || []);
   const availability = peer.availability || [];
 
   return (
@@ -93,7 +96,7 @@ function PeerProfile() {
       <div className="card">
         <div className="card-top">
           <h1>{peer.name}</h1>
-          <span className="badge">{peer.matchScore}% match</span>
+          <span className="badge">{isSelf ? "Your profile" : peer.matchScore + "% match"}</span>
         </div>
         {peer.headline && <p>{peer.headline}</p>}
         {peer.bio && <p>{peer.bio}</p>}

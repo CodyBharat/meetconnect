@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
+import { useAuth } from "../context/AuthContext";
 import { api } from "../services/api";
+import { isOutsideAvailability } from "../utils/availability";
 
 // Smallest value for the datetime-local input: right now.
 // The input wants "YYYY-MM-DDTHH:mm" in local time.
@@ -23,6 +25,7 @@ function nowForInput() {
 function ScheduleSession() {
   const { peerId } = useParams();
   const navigate = useNavigate();
+  const { user } = useAuth();
   const [peer, setPeer] = useState(null);
   const [peerError, setPeerError] = useState("");
   const [peerLoading, setPeerLoading] = useState(true);
@@ -31,6 +34,7 @@ function ScheduleSession() {
   const [message, setMessage] = useState("");
   const [meetingLink, setMeetingLink] = useState("");
   const [error, setError] = useState("");
+  const [outsideAcknowledged, setOutsideAcknowledged] = useState(false);
   const [loading, setLoading] = useState(false);
   const sendingRef = useRef(false); // stops a double submit
   const errorRef = useRef(null);
@@ -42,40 +46,95 @@ function ScheduleSession() {
     }
   }, [error]);
 
-  useEffect(() => {
+  const loadPeer = () => {
     setPeerLoading(true);
+    setPeerError("");
+    setPeer(null);
     api
       .get("/users/" + peerId)
       .then((res) => setPeer(res.data))
       .catch((err) => setPeerError(err.message))
       .finally(() => setPeerLoading(false));
-  }, [peerId]);
+  };
+
+  useEffect(loadPeer, [peerId]);
 
   async function handleSubmit(e) {
     e.preventDefault();
     if (sendingRef.current) return;
+    // Lock the form first and take a snapshot of the values.
+    // Changing a field while the request is being sent must not
+    // change what is submitted.
+    sendingRef.current = true;
+    setLoading(true);
+    const submitted = {
+      topic,
+      dateTime,
+      message: message.trim(),
+      meetingLink: meetingLink.trim(),
+    };
     setError("");
     if (!peer) {
       setError("Peer details are not loaded yet. Please try again.");
+      sendingRef.current = false;
+      setLoading(false);
       return;
     }
-    if (!dateTime) {
+    if (user && peer.id === user.id) {
+      setError("You cannot schedule a session with yourself.");
+      sendingRef.current = false;
+      setLoading(false);
+      return;
+    }
+    if (!submitted.dateTime) {
       setError("Please select date and time");
+      sendingRef.current = false;
+      setLoading(false);
       return;
     }
-    if (new Date(dateTime) <= new Date()) {
+    if (new Date(submitted.dateTime) <= new Date()) {
       setError("Please select a future date and time");
+      sendingRef.current = false;
+      setLoading(false);
       return;
     }
-    sendingRef.current = true;
-    setLoading(true);
+    if (outsideAvailability && !outsideAcknowledged) {
+      setError(
+        "This time is outside " + peer.name + "'s availability. " +
+          "Please tick the confirmation above, or choose a time inside availability."
+      );
+      sendingRef.current = false;
+      setLoading(false);
+      return;
+    }
+    if (submitted.meetingLink) {
+      let linkOk = submitted.meetingLink.length <= 500;
+      try {
+        const parsed = new URL(submitted.meetingLink);
+        linkOk =
+          linkOk &&
+          (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+          parsed.hostname.length > 0;
+      } catch (err) {
+        linkOk = false;
+      }
+      if (!linkOk) {
+        setError(
+          "Meeting link should be a valid http or https link, " +
+            "for example https://meet.google.com/abc-defg-hij"
+        );
+        sendingRef.current = false;
+        setLoading(false);
+        return;
+      }
+    }
     try {
       await api.post("/sessions", {
         peerId,
-        topic,
-        scheduledAt: new Date(dateTime).toISOString(),
-        message: message.trim(),
-        meetingLink: meetingLink.trim(),
+        topic: submitted.topic,
+        scheduledAt: new Date(submitted.dateTime).toISOString(),
+        message: submitted.message,
+        meetingLink: submitted.meetingLink,
       });
       navigate("/sessions");
     } catch (err) {
@@ -86,8 +145,10 @@ function ScheduleSession() {
     }
   }
 
-  const formDisabled = loading || peerLoading || !peer;
+  const formDisabled =
+    loading || peerLoading || !peer || (user && peer && peer.id === user.id);
   const availability = peer && peer.availability ? peer.availability : [];
+  const outsideAvailability = isOutsideAvailability(availability, dateTime);
 
   return (
     <div>
@@ -119,9 +180,19 @@ function ScheduleSession() {
           </div>
         )}
         {peerError && (
-          <p className="error" role="alert">
-            Could not load this peer. {peerError} Please go back and try
-            again.
+          <div className="empty-state">
+            <p className="error" role="alert">
+              Could not load this peer. {peerError}
+            </p>
+            <button className="btn" type="button" onClick={loadPeer}>
+              Try Again
+            </button>
+          </div>
+        )}
+        {peer && user && peer.id === user.id && (
+          <p className="warning" role="alert">
+            This is your own profile. Please choose another peer to
+            schedule a mock interview.
           </p>
         )}
         {/* Changing any field clears the old error, so no stale
@@ -154,11 +225,34 @@ function ScheduleSession() {
             value={dateTime}
             onChange={(e) => {
               setDateTime(e.target.value);
+              setOutsideAcknowledged(false);
               setError("");
             }}
             disabled={formDisabled}
           />
           <p className="hint">Choose a future date and time.</p>
+          {outsideAvailability && peer && (
+            <div className="warning" role="alert">
+              <p>
+                <strong>Outside {peer.name}&rsquo;s availability.</strong>{" "}
+                This 45-minute session does not fit the availability shown
+                above. You can still send the request, but {peer.name} may
+                decline or ask for another time.
+              </p>
+              <label className="acknowledge">
+                <input
+                  type="checkbox"
+                  checked={outsideAcknowledged}
+                  onChange={(e) => {
+                    setOutsideAcknowledged(e.target.checked);
+                    setError("");
+                  }}
+                  disabled={formDisabled}
+                />
+                I understand and still want to send this request.
+              </label>
+            </div>
+          )}
           <label htmlFor="schedule-message">Message for peer</label>
           <textarea
             id="schedule-message"

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link, Navigate, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 
@@ -15,6 +15,7 @@ function Register() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const sendingRef = useRef(false);
 
   // Already logged in? Go to Find Peers instead of registering again.
   if (!authLoading && user) {
@@ -23,6 +24,7 @@ function Register() {
 
   async function handleSubmit(e) {
     e.preventDefault();
+    if (sendingRef.current) return;
     setError("");
     const cleanName = name.trim();
     const cleanEmail = email.trim();
@@ -38,6 +40,7 @@ function Register() {
       setError("Password should be at least 6 characters");
       return;
     }
+    sendingRef.current = true;
     setLoading(true);
     try {
       await register(cleanName, cleanEmail, password);
@@ -46,6 +49,7 @@ function Register() {
       // Server errors (for example "Email already registered") show here
       setError(err.message);
     } finally {
+      sendingRef.current = false;
       setLoading(false);
     }
   }
@@ -67,7 +71,8 @@ function Register() {
           id="register-name"
           autoComplete="name"
           value={name}
-          onChange={(e) => setName(e.target.value)}
+          onChange={(e) => { setName(e.target.value); setError(""); }}
+          disabled={loading}
           placeholder="Your full name"
         />
         <label htmlFor="register-email">Email</label>
@@ -76,7 +81,8 @@ function Register() {
           type="email"
           autoComplete="email"
           value={email}
-          onChange={(e) => setEmail(e.target.value)}
+          onChange={(e) => { setEmail(e.target.value); setError(""); }}
+          disabled={loading}
           placeholder="you@example.com"
         />
         <label htmlFor="register-password">Password</label>
@@ -85,7 +91,8 @@ function Register() {
           type="password"
           autoComplete="new-password"
           value={password}
-          onChange={(e) => setPassword(e.target.value)}
+          onChange={(e) => { setPassword(e.target.value); setError(""); }}
+          disabled={loading}
           placeholder="At least 6 characters"
         />
         <p className="hint">Use at least 6 characters.</p>

@@ -16,10 +16,16 @@ async function request(path, options = {}) {
   }
 
   let response;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 30000);
   try {
     response = await fetch(API_URL + path, {
       ...options,
       headers,
+      signal: controller.signal,
+      // Always read fresh data (for example the notification count),
+      // never a cached response from before a change.
+      cache: "no-store",
     });
   } catch (err) {
     // fetch failed before any response came back (server off, no network).
@@ -27,6 +33,8 @@ async function request(path, options = {}) {
     throw new Error(
       "Cannot connect to server. Please check the backend is running and try again."
     );
+  } finally {
+    clearTimeout(timer);
   }
 
   let data;
@@ -38,7 +46,9 @@ async function request(path, options = {}) {
   }
 
   if (!response.ok) {
-    throw new Error(data.message || "Something went wrong");
+    const error = new Error(data.message || "Something went wrong");
+    error.status = response.status;
+    throw error;
   }
   return data;
 }

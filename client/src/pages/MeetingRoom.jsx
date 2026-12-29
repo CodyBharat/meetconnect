@@ -21,7 +21,7 @@ const STARTERS = {
 function VideoTile({ stream, name, muted, badge }) {
   const ref = useRef(null);
   useEffect(() => {
-    if (ref.current && stream) ref.current.srcObject = stream;
+    if (ref.current) ref.current.srcObject = stream || null;
   }, [stream]);
   return (
     <div className="video-tile">
@@ -38,7 +38,7 @@ function VideoTile({ stream, name, muted, badge }) {
 function MeetingRoom() {
   const { code } = useParams();
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
   const [meeting, setMeeting] = useState(null);
   const [loadingMeeting, setLoadingMeeting] = useState(true);
   const [joining, setJoining] = useState(false);
@@ -53,6 +53,7 @@ function MeetingRoom() {
   const [error, setError] = useState("");
   const [loadError, setLoadError] = useState("");
   const [notice, setNotice] = useState("");
+  const [noticeIsError, setNoticeIsError] = useState(false);
   const [participants, setParticipants] = useState([]); // {socketId,name,isHost,stream,micOn,cameraOn,sharing}
   const [localStream, setLocalStream] = useState(null);
   // Camera and mic start OFF. The user chooses before joining,
@@ -74,6 +75,7 @@ function MeetingRoom() {
   // clear Cancel / End for all buttons inside the page instead.
   const [showEndConfirm, setShowEndConfirm] = useState(false);
   const [ending, setEnding] = useState(false);
+  const [now, setNow] = useState(new Date());
 
   const socketRef = useRef(null);
   const peersRef = useRef({}); // socketId -> RTCPeerConnection
@@ -85,6 +87,16 @@ function MeetingRoom() {
   const leavingRef = useRef(false);
   const errorRef = useRef(null);
   const previewRef = useRef(null);
+  const mediaBusyRef = useRef(false);
+  const codeDirtyRef = useRef(false);
+  const joinPayloadRef = useRef(null);
+
+  // Re-check the clock so a scheduled room opens on time
+  // without the user reloading the lobby page.
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), 30000);
+    return () => clearInterval(timer);
+  }, []);
 
   // Show the pre-join camera preview as soon as the camera stream
   // exists, so the user can check framing before joining.
@@ -98,9 +110,14 @@ function MeetingRoom() {
   // preview is on, stop the camera and mic straight away.
   useEffect(() => {
     if (joined) return;
+    const scheduledState =
+      meeting && meeting.scheduledAt
+        ? joinState(meeting.scheduledAt, now)
+        : null;
     const unusable =
       meetingEnded ||
       (meeting && (meeting.endedAt || isInstantMeetingExpired(meeting))) ||
+      (scheduledState && !scheduledState.canJoin) ||
       (!loadingMeeting && loadError);
     if (unusable && localStreamRef.current) {
       localStreamRef.current.getTracks().forEach((t) => t.stop());
@@ -110,7 +127,7 @@ function MeetingRoom() {
       setMicOn(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [meeting, meetingEnded, loadError, loadingMeeting, joined]);
+  }, [meeting, meetingEnded, loadError, loadingMeeting, joined, now]);
 
   useEffect(() => {
     setLoadingMeeting(true);
@@ -166,6 +183,11 @@ function MeetingRoom() {
     setMeeting((old) =>
       old ? { ...old, endedAt: old.endedAt || new Date().toISOString() } : old
     );
+  }
+
+  function showNotice(message, isError = false) {
+    setNotice(message);
+    setNoticeIsError(isError);
   }
 
   // Stop and remove tracks of one kind ("video" or "audio").
@@ -281,10 +303,13 @@ function MeetingRoom() {
     // Send the new track to everyone already in the room
     Object.entries(peersRef.current).forEach(([socketId, pc]) => {
       stream.getTracks().forEach((track) => {
+        // While sharing, the video sender carries the screen.
+        // Turning camera on must not replace the shared screen.
+        if (track.kind === "video" && screenStreamRef.current) return;
         const sender = pc.getSenders().find(
           (s) => s.track && s.track.kind === track.kind
         );
-        if (sender) sender.replaceTrack(track);
+        if (sender) sender.replaceTrack(track).catch(() => {});
         else pc.addTrack(track, localStreamRef.current);
       });
       if (pc.signalingState === "stable" && socketRef.current) {
@@ -303,7 +328,9 @@ function MeetingRoom() {
   // The same stream is reused when joining, so the browser asks
   // for permission only once.
   async function togglePrejoinCamera() {
-    if (joining || joinedRef.current) return;
+    if (joining || joinedRef.current || mediaBusyRef.current) return;
+    mediaBusyRef.current = true;
+    try {
     if (cameraOn) {
       setCameraOn(false);
       stopLocalTracks("video");
@@ -312,15 +339,20 @@ function MeetingRoom() {
     try {
       await getLocalStream(false, true);
       setCameraOn(true);
-      setNotice("");
+      showNotice("");
     } catch (e) {
       setCameraOn(false);
-      setNotice("Camera not allowed by the browser. You can still join with chat and code.");
+      showNotice("Camera not allowed by the browser. You can still join with chat and code.", true);
+    }
+    } finally {
+      mediaBusyRef.current = false;
     }
   }
 
   async function togglePrejoinMic() {
-    if (joining || joinedRef.current) return;
+    if (joining || joinedRef.current || mediaBusyRef.current) return;
+    mediaBusyRef.current = true;
+    try {
     if (micOn) {
       setMicOn(false);
       stopLocalTracks("audio");
@@ -329,10 +361,13 @@ function MeetingRoom() {
     try {
       await getLocalStream(true, false);
       setMicOn(true);
-      setNotice("");
+      showNotice("");
     } catch (e) {
       setMicOn(false);
-      setNotice("Microphone not allowed by the browser. You can still join with chat and code.");
+      showNotice("Microphone not allowed by the browser. You can still join with chat and code.", true);
+    }
+    } finally {
+      mediaBusyRef.current = false;
     }
   }
 
@@ -340,11 +375,16 @@ function MeetingRoom() {
     if (joining || joinedRef.current) return; // no double joins
     if (meetingEnded || (meeting && meeting.endedAt)) return; // ended alert already shows
     if (meeting && isInstantMeetingExpired(meeting)) return; // expired alert already shows
+    if (meeting && meeting.scheduledAt && !joinState(meeting.scheduledAt).canJoin) {
+      return setError("Join opens 15 minutes before the scheduled time.");
+    }
     setError("");
     const name = user ? user.name : guestName.trim();
     if (!name) return setError("Please enter your name to join as guest.");
     setJoining(true);
-    setNotice("");
+    leavingRef.current = false;
+    setLeaving(false);
+    showNotice("");
     // Only ask for camera/mic the user switched on before joining.
     // Both off means no permission prompt at all.
     let joinMic = micOn;
@@ -362,7 +402,7 @@ function MeetingRoom() {
     try {
       await getLocalStream(joinMic && !haveMic, joinCamera && !haveCamera);
     } catch (e) {
-      setNotice("Camera/microphone not allowed. You joined with chat and code only.");
+      showNotice("Camera/microphone not allowed. You joined with chat and code only.", true);
       joinMic = haveMic;
       joinCamera = haveCamera;
       setMicOn(haveMic);
@@ -380,11 +420,26 @@ function MeetingRoom() {
 
     const socket = io(SOCKET_URL, { transports: ["websocket", "polling"] });
     socketRef.current = socket;
+    joinPayloadRef.current = {
+      code, name, token: localStorage.getItem("meetconnect_token"),
+      micOn: joinMic, cameraOn: joinCamera,
+    };
+    let firstConnect = true;
     socket.on("connect", () => {
+      // After a network drop Socket.io reconnects with a new id.
+      // Join the room again with current media state instead of
+      // staying on screen while the server thinks we left.
       socket.emit("join-meeting", {
-        code, name, token: localStorage.getItem("meetconnect_token"),
-        micOn: joinMic, cameraOn: joinCamera,
+        ...joinPayloadRef.current,
+        micOn: firstConnect ? joinMic : micOn,
+        cameraOn: firstConnect ? joinCamera : cameraOn,
       });
+      firstConnect = false;
+    });
+    socket.on("disconnect", () => {
+      if (joinedRef.current && !leavingRef.current) {
+        showNotice("Connection lost. Trying to reconnect...", true);
+      }
     });
     // A first connection try can fail and then succeed on retry.
     // Only give up after several failed tries, so a join that is
@@ -411,9 +466,15 @@ function MeetingRoom() {
     });
     socket.on("joined", (data) => {
       clearTimeout(joinTimerRef.current);
+      clearTimeout(codeTimerRef.current);
+      codeDirtyRef.current = false;
       setJoining(false);
       setError(""); // joined fine: clear any earlier warning banner
       joinedRef.current = true;
+      leavingRef.current = false;
+      setLeaving(false);
+      showNotice("");
+      setParticipants([]);
       setMeetingEnded(false);
       setJoined(true);
       setIsHost(data.you.isHost);
@@ -433,14 +494,24 @@ function MeetingRoom() {
       setParticipants((old) => old.filter((p) => p.socketId !== socketId));
     });
     socket.on("signal", ({ from, name: fromName, data }) => handleSignal(from, fromName, data));
-    socket.on("notice", (msg) => setNotice(msg));
+    socket.on("notice", (msg) => showNotice(msg, /could not|not sent|no longer/i.test(msg || "")));
     socket.on("chat-message", (msg) => setChat((old) => [...old, msg]));
     socket.on("code-change", ({ codeText: newCode, codeLanguage }) => {
+      // Do not overwrite code this user is actively typing. Their
+      // pending save will share the newest local version shortly.
+      if (codeDirtyRef.current) return;
       setCodeText(newCode); setLanguage(codeLanguage);
+      setOutput("");
     });
     socket.on("code-output", ({ name: fromName, output: out }) =>
       setOutput(fromName + " ran the code:\n" + out));
-    socket.on("media-state", (data) => upsertParticipant(data.socketId, data));
+    socket.on("media-state", (data) => {
+      setParticipants((old) =>
+        old.some((p) => p.socketId === data.socketId)
+          ? old.map((p) => (p.socketId === data.socketId ? { ...p, ...data } : p))
+          : old
+      );
+    });
     socket.on("lock-changed", (locked) => setIsLocked(locked));
     socket.on("mute-request", () => setMic(false));
     socket.on("removed", (msg) => { setError(msg); leaveRoom(false); });
@@ -450,7 +521,7 @@ function MeetingRoom() {
       // already has Join/Copy disabled. The lobby alert ("This
       // meeting has ended.") is the message, so no duplicate notice.
       markMeetingEnded();
-      setNotice("");
+      showNotice("");
       setError("");
       leaveRoom(false);
     });
@@ -465,22 +536,31 @@ function MeetingRoom() {
   }
 
   async function setMic(on) {
+    if (mediaBusyRef.current) return;
+    mediaBusyRef.current = true;
+    try {
     if (on && !(localStreamRef.current &&
         localStreamRef.current.getAudioTracks().length)) {
       try { await getLocalStream(true, false); }
-      catch (e) { setNotice("Microphone not allowed by the browser."); return; }
+      catch (e) { showNotice("Microphone not allowed by the browser.", true); return; }
     }
     setMicOn(on);
     if (!on) stopLocalTracks("audio"); // mic really off, not only muted
     emitMedia(on, cameraOn, sharing);
+    } finally {
+      mediaBusyRef.current = false;
+    }
   }
 
   async function toggleCamera() {
+    if (mediaBusyRef.current) return;
+    mediaBusyRef.current = true;
+    try {
     const on = !cameraOn;
     if (on && !(localStreamRef.current &&
         localStreamRef.current.getVideoTracks().length)) {
       try { await getLocalStream(false, true); }
-      catch (e) { setNotice("Camera not allowed by the browser."); return; }
+      catch (e) { showNotice("Camera not allowed by the browser.", true); return; }
     }
     setCameraOn(on);
     if (!on && !sharing) stopLocalTracks("video"); // camera light off
@@ -492,6 +572,9 @@ function MeetingRoom() {
       localStreamRef.current.getVideoTracks().forEach((t) => { t.enabled = true; });
     }
     emitMedia(micOn, on, sharing);
+    } finally {
+      mediaBusyRef.current = false;
+    }
   }
 
   async function toggleShare() {
@@ -500,16 +583,32 @@ function MeetingRoom() {
       const screen = await navigator.mediaDevices.getDisplayMedia({ video: true });
       screenStreamRef.current = screen;
       const screenTrack = screen.getVideoTracks()[0];
-      Object.values(peersRef.current).forEach((pc) => {
+      Object.entries(peersRef.current).forEach(([socketId, pc]) => {
         const sender = pc.getSenders().find((s) => s.track && s.track.kind === "video");
-        if (sender) sender.replaceTrack(screenTrack);
+        if (sender) {
+          sender.replaceTrack(screenTrack).catch(() => {});
+        } else {
+          // Camera was off, so there is no video sender yet. Add
+          // the screen track and renegotiate, otherwise nobody
+          // else would ever see the shared screen.
+          pc.addTrack(screenTrack, screen);
+          if (pc.signalingState === "stable" && socketRef.current) {
+            pc.createOffer()
+              .then((offer) => pc.setLocalDescription(offer))
+              .then(() => socketRef.current.emit("signal", {
+                to: socketId,
+                data: { description: pc.localDescription },
+              }))
+              .catch(() => {});
+          }
+        }
       });
       setLocalStream(screen);
       setSharing(true);
       emitMedia(micOn, cameraOn, true);
       screenTrack.onended = stopShare;
     } catch (e) {
-      setNotice("Screen sharing was cancelled or not allowed.");
+      showNotice("Screen sharing was cancelled or not allowed.", true);
     }
   }
 
@@ -522,7 +621,11 @@ function MeetingRoom() {
       ? localStreamRef.current.getVideoTracks()[0] : null;
     Object.values(peersRef.current).forEach((pc) => {
       const sender = pc.getSenders().find((s) => s.track && s.track.kind === "video");
-      if (sender && cameraTrack) sender.replaceTrack(cameraTrack);
+      if (sender) {
+        sender
+          .replaceTrack(cameraOn && cameraTrack ? cameraTrack : null)
+          .catch(() => {});
+      }
     });
     setLocalStream(localStreamRef.current);
     setSharing(false);
@@ -571,6 +674,14 @@ function MeetingRoom() {
     if (ending || !socketRef.current) return;
     setEnding(true);
     socketRef.current.emit("host-end");
+    setTimeout(() => {
+      // If the server never confirms, allow the host to retry
+      // instead of leaving Ending... disabled forever.
+      setEnding((old) => {
+        if (old) showNotice("Meeting could not be ended. Please try again.", true);
+        return false;
+      });
+    }, 8000);
     // The server replies with "meeting-ended" to everyone in the
     // room, including the host. That handler marks the meeting
     // ended at once, so the lobby Join button is grey/disabled
@@ -579,20 +690,35 @@ function MeetingRoom() {
 
   function sendChat(event) {
     event.preventDefault();
-    if (!chatText.trim() || !socketRef.current) return;
-    socketRef.current.emit("chat-message", chatText.trim());
-    setChatText("");
+    const text = chatText.trim();
+    if (!text || !socketRef.current) return;
+    socketRef.current.emit("chat-message", text, (result) => {
+      if (result && result.ok) {
+        setChatText((old) => (old.trim() === text ? "" : old));
+      }
+      // On failure the typed text stays, so it can be sent again.
+    });
   }
 
   function changeCode(newCode, newLanguage) {
     setCodeText(newCode);
     setLanguage(newLanguage);
+    setOutput("");
+    codeDirtyRef.current = true;
     clearTimeout(codeTimerRef.current);
     codeTimerRef.current = setTimeout(() => {
+      codeDirtyRef.current = false;
       if (socketRef.current) {
         socketRef.current.emit("code-change", { codeText: newCode, codeLanguage: newLanguage });
       }
     }, 300);
+  }
+
+  function changeLanguage(newLanguage) {
+    const starters = Object.values(STARTERS);
+    const isStarter = starters.includes(codeText) || !codeText.trim();
+    // Changing language must not delete code the room wrote.
+    changeCode(isStarter ? STARTERS[newLanguage] : codeText, newLanguage);
   }
 
   function runCode() {
@@ -604,7 +730,24 @@ function MeetingRoom() {
       return;
     }
     const logs = [];
-    const fakeConsole = { log: (...args) => logs.push(args.join(" ")) };
+    const formatValue = (value) => {
+      if (typeof value === "string") return value;
+      try {
+        const text = JSON.stringify(value);
+        return text === undefined ? String(value) : text;
+      } catch (error) {
+        return String(value);
+      }
+    };
+    const addLog = (...args) =>
+      logs.push(args.map(formatValue).join(" ").slice(0, 2000));
+    const fakeConsole = {
+      log: addLog,
+      info: addLog,
+      warn: addLog,
+      error: addLog,
+      table: addLog,
+    };
     try {
       // Small student-level runner for practice code only
       new Function("console", codeText)(fakeConsole);
@@ -612,7 +755,7 @@ function MeetingRoom() {
     } catch (error) {
       logs.push("Error: " + error.message);
     }
-    const result = logs.join("\n");
+    const result = logs.join("\n").slice(0, 4000);
     setOutput(result);
     if (socketRef.current) socketRef.current.emit("code-output", result);
   }
@@ -628,13 +771,19 @@ function MeetingRoom() {
       return;
     }
     const link = window.location.origin + "/meet/" + code.toUpperCase();
-    if (navigator.clipboard) navigator.clipboard.writeText(link);
-    setNotice("Meeting link copied: " + link);
+    if (!navigator.clipboard) {
+      showNotice("Copy this meeting link: " + link, true);
+      return;
+    }
+    navigator.clipboard
+      .writeText(link)
+      .then(() => showNotice("Meeting link copied: " + link))
+      .catch(() => showNotice("Copy this meeting link: " + link, true));
   }
 
   if (!joined) {
     const state = meeting && meeting.scheduledAt
-      ? joinState(meeting.scheduledAt)
+      ? joinState(meeting.scheduledAt, now)
       : null;
     const invalidMeeting = !loadingMeeting && (!meeting || !!loadError);
     const endedMeeting = meetingEnded || !!(meeting && meeting.endedAt);
@@ -646,7 +795,20 @@ function MeetingRoom() {
       expiredMeeting ||
       (meeting && state && state.state === "closed")
     );
-    const cannotJoin = joining || loadingMeeting || invalidMeeting || closedMeeting;
+    const tooEarly = !!(
+      meeting && state && state.state === "upcoming" && !closedMeeting
+    );
+    const isMeetingHost =
+      user && meeting && meeting.hostId && String(meeting.hostId) === String(user.id);
+    const lockedForMe = !!(meeting && meeting.isLocked && !isMeetingHost);
+    const cannotJoin =
+      joining ||
+      authLoading ||
+      loadingMeeting ||
+      invalidMeeting ||
+      closedMeeting ||
+      tooEarly ||
+      lockedForMe;
     return (
       <div className="card narrow-card">
         <h1>{meeting ? meeting.title : "Live meeting"}</h1>
@@ -658,16 +820,27 @@ function MeetingRoom() {
         {meeting && meeting.scheduledAt && (
           <>
             <p>Scheduled: <strong>{friendlyDateTime(meeting.scheduledAt)}</strong></p>
-            <p
-              className={state.canJoin ? "join-label join-label-live" : "join-label"}
-              role="status"
-            >
-              {state.label}
-            </p>
+            {/* Ended/expired rooms get only their ended/expired
+                alert below. Never also say "Starting soon - join
+                now" for a room that cannot be joined. */}
+            {!endedMeeting && !expiredMeeting && (
+              <p
+                className={state.canJoin ? "join-label join-label-live" : "join-label"}
+                role="status"
+              >
+                {state.label}
+              </p>
+            )}
           </>
         )}
         {endedMeeting && (
           <p className="alert" role="alert">This meeting has ended.</p>
+        )}
+        {tooEarly && (
+          <p className="warning" role="status">
+            Join opens 15 minutes before the scheduled time. You can copy
+            the invite link now and come back then.
+          </p>
         )}
         {expiredMeeting && (
           <p className="alert" role="alert">
@@ -675,18 +848,22 @@ function MeetingRoom() {
             for 2 hours. Please create a new meeting.
           </p>
         )}
-        {meeting && meeting.isLocked && !endedMeeting && (
-          <p className="muted">This room is locked by the host. Only the host can join now.</p>
+        {meeting && meeting.isLocked && !endedMeeting && !expiredMeeting && (
+          <p className="muted">
+            {isMeetingHost
+              ? "This room is locked. As host, you can still join."
+              : "This room is locked by the host. Only the host can join now."}
+          </p>
         )}
         {invalidMeeting && (
           <>
             <p className="alert" role="alert">
               {loadError || "Meeting not found. Please check the code or link."}
             </p>
-            <p><Link to="/meetings">Back to Live Meetings</Link></p>
+            <p><Link to={user ? "/meetings" : "/"}>{user ? "Back to Live Meetings" : "Back to Home"}</Link></p>
           </>
         )}
-        {!user && (
+        {!user && !authLoading && (
           <>
             <label htmlFor="guest-name">Your name (guest join)</label>
             <input id="guest-name" value={guestName} maxLength="40"
@@ -749,7 +926,13 @@ function MeetingRoom() {
                     ? "Meeting expired"
                     : closedMeeting
                       ? "Join window closed"
-                      : "Join live room"}
+                      : tooEarly
+                        ? "Join opens 15 minutes before"
+                        : lockedForMe
+                          ? "Room locked"
+                          : authLoading
+                            ? "Checking login..."
+                            : "Join live room"}
           </button>
           <button
             className="btn btn-outline"
@@ -764,7 +947,11 @@ function MeetingRoom() {
             Joining the room, please wait.
           </p>
         )}
-                {notice && <p className="success" role="status">{notice}</p>}
+                {notice && (
+          <p className={noticeIsError ? "alert" : "success"} role="status">
+            {notice}
+          </p>
+        )}
       </div>
     );
   }
@@ -775,7 +962,11 @@ function MeetingRoom() {
         <h1>{meeting ? meeting.title : "Live meeting"}</h1>
         <span className="badge">{code.toUpperCase()}{isLocked ? " · Locked" : ""}</span>
       </div>
-      {notice && <p className="success" role="status">{notice}</p>}
+      {notice && (
+          <p className={noticeIsError ? "alert" : "success"} role="status">
+            {notice}
+          </p>
+        )}
       {error && <p className="alert" role="alert">{error}</p>}
 
       <div className="meeting-layout">
@@ -816,11 +1007,11 @@ function MeetingRoom() {
               <h3>Host controls</h3>
               <div className="button-row">
                 <button className="btn btn-small btn-outline"
-                  onClick={() => socketRef.current.emit("host-lock", !isLocked)}>
+                  onClick={() => socketRef.current && socketRef.current.emit("host-lock", !isLocked)}>
                   {isLocked ? "Unlock room" : "Lock room"}
                 </button>
                 <button className="btn btn-small btn-outline"
-                  onClick={() => socketRef.current.emit("host-mute-all")}>
+                  onClick={() => socketRef.current && socketRef.current.emit("host-mute-all")}>
                   Mute everyone
                 </button>
                 <button type="button" className="btn btn-small btn-danger"
@@ -856,7 +1047,7 @@ function MeetingRoom() {
                 <p key={p.socketId}>
                   {p.name}{" "}
                   <button className="btn btn-small btn-outline"
-                    onClick={() => socketRef.current.emit("host-remove", p.socketId)}>
+                    onClick={() => socketRef.current && socketRef.current.emit("host-remove", p.socketId)}>
                     Remove
                   </button>
                 </p>
@@ -893,7 +1084,7 @@ function MeetingRoom() {
               <div className="button-row">
                 {["👍", "👏", "😀", "❓"].map((emoji) => (
                   <button key={emoji} type="button" className="btn btn-small btn-outline"
-                    onClick={() => setChatText(chatText + emoji)}>{emoji}</button>
+                    onClick={() => setChatText((old) => (old + emoji).slice(0, 1000))}>{emoji}</button>
                 ))}
               </div>
               <form onSubmit={sendChat} className="chat-form">
@@ -908,7 +1099,7 @@ function MeetingRoom() {
             <>
               <label htmlFor="code-language">Language</label>
               <select id="code-language" value={language}
-                onChange={(e) => changeCode(STARTERS[e.target.value], e.target.value)}>
+                onChange={(e) => changeLanguage(e.target.value)}>
                 {LANGUAGES.map((lang) => <option key={lang} value={lang}>{lang}</option>)}
               </select>
               <label htmlFor="shared-code">Shared code</label>

@@ -2,7 +2,11 @@ import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../services/api";
 import JoinNowButton from "../components/JoinNowButton";
-import { joinState, friendlyDateTime } from "../utils/meetingTime";
+import {
+  joinState,
+  friendlyDateTime,
+  notificationDateTime,
+} from "../utils/meetingTime";
 
 function Notifications() {
   const [items, setItems] = useState([]);
@@ -24,6 +28,16 @@ function Notifications() {
     try {
       const res = await api.get("/notifications");
       setItems(res.data);
+      // Keep the header badge in step with this exact list.
+      const count =
+        typeof res.unreadCount === "number"
+          ? res.unreadCount
+          : res.data.filter((item) => !item.isRead).length;
+      window.dispatchEvent(
+        new CustomEvent("meetconnect-notifications-changed", {
+          detail: { unreadCount: count },
+        })
+      );
     } catch (err) {
       setError(err.message);
     } finally {
@@ -36,18 +50,28 @@ function Notifications() {
   }, [loadItems]);
 
   async function markRead(id) {
+    if (savingId) return;
     setError("");
     setSavingId(id);
     try {
-      await api.put("/notifications/" + id + "/read", {});
-      // Update this list at once, and tell the header to refresh its count
+      const res = await api.put("/notifications/" + id + "/read", {});
+      // Update this list at once. The server returns the exact new
+      // unread count, so the header badge is correct immediately,
+      // with no reload and no stale second request.
       setItems((old) =>
         old.map((item) =>
           item._id === id ? { ...item, isRead: true } : item
         )
       );
+      const serverCount =
+        res && res.data && typeof res.data.unreadCount === "number"
+          ? res.data.unreadCount
+          : null;
       window.dispatchEvent(
-        new CustomEvent("meetconnect-notifications-changed")
+        new CustomEvent("meetconnect-notifications-changed", {
+          detail:
+            serverCount === null ? {} : { unreadCount: serverCount },
+        })
       );
     } catch (err) {
       setError(err.message);
@@ -137,7 +161,7 @@ function Notifications() {
               </p>
             )}
             <p className="muted">
-              {new Date(item.createdAt).toLocaleString()}
+              {notificationDateTime(item.createdAt)}
               {item.isRead ? "" : " | New"}
             </p>
             <div className="notification-actions">
@@ -147,7 +171,7 @@ function Notifications() {
                   className="btn btn-small"
                   type="button"
                   onClick={() => markRead(item._id)}
-                  disabled={savingId === item._id}
+                  disabled={!!savingId}
                 >
                   {savingId === item._id ? "Saving..." : "Mark as Read"}
                 </button>

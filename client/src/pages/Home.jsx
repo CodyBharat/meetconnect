@@ -15,6 +15,15 @@ function Home() {
   const [sessionsError, setSessionsError] = useState("");
   const [sessionsLoading, setSessionsLoading] = useState(false);
   const [meetings, setMeetings] = useState([]);
+  const [meetingsError, setMeetingsError] = useState("");
+  const [meetingsLoading, setMeetingsLoading] = useState(false);
+  const [now, setNow] = useState(new Date());
+
+  // Re-check the clock so Join labels change on time by themselves.
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), 30000);
+    return () => clearInterval(timer);
+  }, []);
 
   const loadSessions = useCallback(() => {
     api
@@ -38,8 +47,14 @@ function Home() {
               (s.status === "requested" && new Date(s.scheduledAt) > now)
           )
           .sort((a, b) => {
-            const aJoin = joinState(a.scheduledAt, now).canJoin ? 0 : 1;
-            const bJoin = joinState(b.scheduledAt, now).canJoin ? 0 : 1;
+            const aJoin =
+              a.status === "accepted" && joinState(a.scheduledAt, now).canJoin
+                ? 0
+                : 1;
+            const bJoin =
+              b.status === "accepted" && joinState(b.scheduledAt, now).canJoin
+                ? 0
+                : 1;
             if (aJoin !== bJoin) return aJoin - bJoin;
             return new Date(a.scheduledAt) - new Date(b.scheduledAt);
           })
@@ -52,7 +67,11 @@ function Home() {
   }, []);
 
   useEffect(() => {
-    if (!user) return;
+    if (!user) {
+      setSessions([]);
+      setSessionsError("");
+      return;
+    }
     setSessionsLoading(true);
     loadSessions();
     // Refresh every minute so a session starting now appears as a reminder
@@ -61,8 +80,8 @@ function Home() {
   }, [user, loadSessions]);
 
   // My scheduled live meetings, soonest first
-  useEffect(() => {
-    if (!user) return;
+  const loadMeetings = useCallback(() => {
+    setMeetingsLoading(true);
     api
       .get("/meetings/mine")
       .then((res) => {
@@ -82,9 +101,22 @@ function Home() {
           )
           .slice(0, 3);
         setMeetings(scheduled);
+        setMeetingsError("");
       })
-      .catch(() => setMeetings([]));
-  }, [user]);
+      .catch((err) => setMeetingsError(err.message))
+      .finally(() => setMeetingsLoading(false));
+  }, []);
+
+  useEffect(() => {
+    if (!user) {
+      setMeetings([]);
+      setMeetingsError("");
+      return;
+    }
+    loadMeetings();
+    const timer = setInterval(loadMeetings, 60000);
+    return () => clearInterval(timer);
+  }, [user, loadMeetings]);
 
   return (
     <div>
@@ -178,9 +210,14 @@ function Home() {
           {sessionsLoading ? (
             <p className="muted">Loading your sessions...</p>
           ) : sessionsError ? (
-            <p className="error" role="alert">
-              Could not load your sessions. {sessionsError}
-            </p>
+            <div className="empty-state">
+              <p className="error" role="alert">
+                Could not load your sessions. {sessionsError}
+              </p>
+              <button className="btn" type="button" onClick={loadSessions}>
+                Try Again
+              </button>
+            </div>
           ) : sessions.length === 0 ? (
             <div className="empty-state">
               <p>No upcoming sessions yet. Find a peer and schedule one.</p>
@@ -196,7 +233,7 @@ function Home() {
                 requester._id === user.id
                   ? peer.name || "your peer"
                   : requester.name || "your peer";
-              const state = joinState(session.scheduledAt);
+              const state = joinState(session.scheduledAt, now);
               const live =
                 session.status === "accepted" &&
                 state.canJoin &&
@@ -228,11 +265,23 @@ function Home() {
         </section>
       )}
 
-      {user && meetings.length > 0 && (
+      {user && (meetingsLoading || meetingsError || meetings.length > 0) && (
         <section>
           <h2>Your scheduled live meetings</h2>
+          {meetingsLoading && meetings.length === 0 ? (
+            <p className="muted">Loading your live meetings...</p>
+          ) : meetingsError && meetings.length === 0 ? (
+            <div className="empty-state">
+              <p className="error" role="alert">
+                Could not load your live meetings. {meetingsError}
+              </p>
+              <button className="btn" type="button" onClick={loadMeetings}>
+                Try Again
+              </button>
+            </div>
+          ) : null}
           {meetings.map((meeting) => {
-            const state = joinState(meeting.scheduledAt);
+            const state = joinState(meeting.scheduledAt, now);
             return (
               <div
                 className={state.canJoin ? "card card-reminder" : "card"}
@@ -247,21 +296,27 @@ function Home() {
                 <p className="muted">
                   Scheduled: {friendlyDateTime(meeting.scheduledAt)}
                 </p>
-                <p
-                  className={
-                    state.canJoin ? "join-label join-label-live" : "join-label"
-                  }
-                  role="status"
-                >
-                  {state.label}
-                </p>
+                {state.state !== "closed" && (
+                  <p
+                    className={
+                      state.canJoin ? "join-label join-label-live" : "join-label"
+                    }
+                    role="status"
+                  >
+                    {state.label}
+                  </p>
+                )}
                 {state.state === "closed" ? (
                   <button className="btn btn-small" type="button" disabled>
                     Join window closed
                   </button>
+                ) : state.state === "upcoming" ? (
+                  <button className="btn btn-small" type="button" disabled>
+                    Join opens 15 minutes before
+                  </button>
                 ) : (
                   <Link className="btn btn-small btn-join" to={"/meet/" + meeting.code}>
-                    {state.canJoin ? "Join Now" : "Open meeting"}
+                    Join Now
                   </Link>
                 )}
               </div>

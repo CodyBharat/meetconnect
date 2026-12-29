@@ -37,10 +37,21 @@ function publicMeeting(meeting) {
     hostName: meeting.hostName,
     hostId: String(meeting.host),
     scheduledAt: meeting.scheduledAt,
-    sessionId: meeting.session ? String(meeting.session) : null,
     isLocked: meeting.isLocked,
     endedAt: meeting.endedAt,
     expired: isMeetingExpired(meeting),
+    // Scheduled rooms open 15 minutes before and close 60 minutes
+    // after the scheduled time. Instant rooms are open until expiry.
+    canJoin:
+      !meeting.endedAt &&
+      !isMeetingExpired(meeting) &&
+      (!meeting.scheduledAt || isInJoinWindow(meeting.scheduledAt)),
+    joinOpensAt: meeting.scheduledAt
+      ? new Date(
+          new Date(meeting.scheduledAt).getTime() -
+            JOIN_EARLY_MINUTES * 60 * 1000
+        )
+      : null,
     createdAt: meeting.createdAt,
   };
 }
@@ -116,12 +127,10 @@ async function ensureSessionRoom(session, options = {}) {
 
 // Close the room when its session is cancelled or completed
 async function endSessionRoom(session) {
-  if (session.meetingCode) {
-    await Meeting.updateOne(
-      { code: session.meetingCode },
-      { endedAt: new Date() }
-    ).catch(() => {});
-  }
+  const filter = session.meetingCode
+    ? { $or: [{ code: session.meetingCode }, { session: session._id }] }
+    : { session: session._id };
+  await Meeting.updateMany(filter, { endedAt: new Date() }).catch(() => {});
 }
 
 // Is this session inside the Join Now window right now?
@@ -135,12 +144,18 @@ function isInJoinWindow(scheduledAt, now = new Date()) {
 }
 
 function formatTime(date) {
-  return new Date(date).toLocaleString("en-IN", {
-    day: "numeric",
-    month: "short",
-    hour: "numeric",
-    minute: "2-digit",
-  });
+  // Notification text is read by students in India. Always show
+  // India time with the zone named, even when the Azure server
+  // itself runs in UTC, so the time is never 5.5 hours wrong.
+  return (
+    new Date(date).toLocaleString("en-IN", {
+      day: "numeric",
+      month: "short",
+      hour: "numeric",
+      minute: "2-digit",
+      timeZone: "Asia/Kolkata",
+    }) + " IST"
+  );
 }
 
 // Make a "your session is starting" reminder for this user when an

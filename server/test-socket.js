@@ -180,6 +180,53 @@ async function runTests() {
     const leaveMsg = await tab2SawLeave;
     check("leave notice delivered", leaveMsg.name === "Guest One");
 
+    // Chat is saved before it is broadcast, so leaving and
+    // rejoining does not lose the delivered message history.
+    const historyGuest = connect();
+    await waitFor(historyGuest, "connect");
+    historyGuest.emit("join-meeting", {
+      code,
+      name: "History Guest",
+      token: null,
+    });
+    const historyJoined = await waitFor(historyGuest, "joined");
+    check(
+      "chat history is present after leave and rejoin",
+      historyJoined.chat.some(
+        (message) => message.text === "Hello from guest"
+      )
+    );
+    historyGuest.disconnect();
+
+    // Chat acknowledgement lets the sender keep text on failure
+    const chatAck = await new Promise((resolve) => {
+      guest2.emit("chat-message", "Ack test message", resolve);
+    });
+    check("chat message acknowledgement confirms save", chatAck && chatAck.ok === true);
+
+    // Signalling cannot reach a socket in a different meeting
+    const outsider = connect();
+    await waitFor(outsider, "connect");
+    let outsiderSignal = false;
+    outsider.on("signal", () => { outsiderSignal = true; });
+    guest2.emit("signal", { to: outsider.id, data: { candidate: "x" } });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    check("signal to another room is blocked", outsiderSignal === false);
+    outsider.disconnect();
+
+    // Sharing state is stored for later joiners
+    guest2.emit("media-state", { micOn: false, cameraOn: false, sharing: true });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const shareGuest = connect();
+    await waitFor(shareGuest, "connect");
+    shareGuest.emit("join-meeting", { code, name: "Share Guest", token: null });
+    const shareJoined = await waitFor(shareGuest, "joined");
+    check(
+      "later joiner sees sharing state",
+      shareJoined.others.some((person) => person.sharing === true)
+    );
+    shareGuest.disconnect();
+
     // Host ends the meeting: everyone is told and nobody can rejoin
     const guestSawEnd = waitFor(guest2, "meeting-ended");
     hostTab2.emit("host-end");
@@ -234,6 +281,44 @@ async function runTests() {
     check(
       "scheduled meeting past join window socket Join is blocked",
       /closed/i.test(closedMessage)
+    );
+
+    // Scheduled meeting far in the future: socket Join is too early
+    await Meeting.updateOne(
+      { code },
+      {
+        endedAt: null,
+        scheduledAt: new Date(Date.now() + 2 * 24 * 60 * 60 * 1000),
+        createdAt: new Date(),
+      }
+    );
+    const earlyGuest = connect();
+    await waitFor(earlyGuest, "connect");
+    const earlyError = waitFor(earlyGuest, "join-error");
+    earlyGuest.emit("join-meeting", { code, name: "Early Guest", token: null });
+    const earlyMessage = await earlyError;
+    check(
+      "scheduled meeting early socket Join is blocked",
+      /opens 15 minutes before/i.test(earlyMessage)
+    );
+
+    // Same room starting in 10 minutes is inside the join window
+    await Meeting.updateOne(
+      { code },
+      {
+        endedAt: null,
+        scheduledAt: new Date(Date.now() + 10 * 60 * 1000),
+        createdAt: new Date(),
+      }
+    );
+    const soonGuest = connect();
+    await waitFor(soonGuest, "connect");
+    const soonJoinedPromise = waitFor(soonGuest, "joined");
+    soonGuest.emit("join-meeting", { code, name: "Soon Guest", token: null });
+    const soonJoined = await soonJoinedPromise;
+    check(
+      "scheduled meeting inside join window socket Join works",
+      !!soonJoined.you
     );
 
   } finally {

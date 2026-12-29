@@ -9,6 +9,9 @@ const aiRoutes = require("./routes/ai");
 const meetingRoutes = require("./routes/meetings");
 
 const app = express();
+// Azure puts one proxy in front of the app. Trusting it makes
+// req.ip the real visitor address for the login rate limit.
+app.set("trust proxy", 1);
 
 // Local frontend addresses are always allowed.
 // In production, CLIENT_URL can hold one address, or many separated by commas.
@@ -31,7 +34,7 @@ app.use(
     },
   })
 );
-app.use(express.json());
+app.use(express.json({ limit: "100kb" }));
 
 // Basic security headers for every response
 app.use((req, res, next) => {
@@ -44,6 +47,11 @@ app.use((req, res, next) => {
 
 // If the request body is not valid JSON, reply with JSON, not an HTML page
 app.use((error, req, res, next) => {
+  if (error.type === "entity.too.large" || error.status === 413) {
+    return res
+      .status(413)
+      .json({ success: false, message: "Request data is too large" });
+  }
   if (error.type === "entity.parse.failed" || error.status === 400) {
     return res
       .status(400)

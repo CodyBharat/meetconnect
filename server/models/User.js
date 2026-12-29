@@ -38,11 +38,12 @@ const userSchema = new mongoose.Schema(
 );
 
 // Helper to send user data without the password hash
-userSchema.methods.toPublicJSON = function () {
+userSchema.methods.toPublicJSON = function (includeEmail) {
   return {
     id: this._id,
     name: this.name,
-    email: this.email,
+    // Email is private: only the account owner receives it.
+    ...(includeEmail ? { email: this.email } : {}),
     headline: this.headline,
     bio: this.bio,
     skills: this.skills,

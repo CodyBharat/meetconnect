@@ -43,7 +43,8 @@ router.get("/", auth, async (req, res) => {
       }
       return result;
     });
-    return res.json({ success: true, data });
+    const unreadCount = data.filter((item) => !item.isRead).length;
+    return res.json({ success: true, data, unreadCount });
   } catch (error) {
     return res
       .status(500)
@@ -71,10 +72,21 @@ router.put("/:id/read", auth, async (req, res) => {
         .status(403)
         .json({ success: false, message: "Not allowed" });
     }
-    // Marking an already-read notification read again is fine
-    notification.isRead = true;
-    await notification.save();
-    return res.json({ success: true, data: notification });
+    // Marking an already-read notification read again is fine.
+    // Update in one step and return the exact new unread count,
+    // so the header badge is correct even after fast clicks.
+    const updated = await Notification.findOneAndUpdate(
+      { _id: notification._id, user: req.user._id },
+      { isRead: true },
+      { new: true }
+    );
+    const unreadCount = await Notification.countDocuments({
+      user: req.user._id,
+      isRead: false,
+    });
+    const data = updated.toObject();
+    data.unreadCount = unreadCount;
+    return res.json({ success: true, data });
   } catch (error) {
     return res
       .status(500)

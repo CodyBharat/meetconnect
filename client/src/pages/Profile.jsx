@@ -76,9 +76,43 @@ function parseAvailability(text) {
           'In "' + line + '", end time should be after start time.',
       };
     }
-    slots.push({ day, startTime, endTime });
+    const pad = (value) => String(value).padStart(2, "0");
+    slots.push({
+      day,
+      startTime: pad(startParts[0]) + ":" + pad(startParts[1]),
+      endTime: pad(endParts[0]) + ":" + pad(endParts[1]),
+    });
   }
-  return { slots };
+  const unique = [];
+  for (const slot of slots) {
+    if (
+      unique.some(
+        (item) =>
+          item.day === slot.day &&
+          item.startTime === slot.startTime &&
+          item.endTime === slot.endTime
+      )
+    ) {
+      continue;
+    }
+    if (
+      unique.some(
+        (item) =>
+          item.day === slot.day &&
+          slot.startTime < item.endTime &&
+          item.startTime < slot.endTime
+      )
+    ) {
+      return {
+        error:
+          "Availability slots overlap on " +
+          slot.day +
+          ". Please keep one slot for that time.",
+      };
+    }
+    unique.push(slot);
+  }
+  return { slots: unique };
 }
 
 // "React, react, DSA" -> ["React", "DSA"] (no repeats, case-insensitive)
@@ -119,6 +153,29 @@ function Profile() {
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(false);
   const feedbackRef = useRef(null);
+  const sendingRef = useRef(false);
+  const navigateTimerRef = useRef(null);
+
+  // If the saved login check finishes after this page opens, fill
+  // the form from the fresh profile instead of an old saved copy.
+  useEffect(() => {
+    if (!user) return;
+    setName(user.name || "");
+    setHeadline(user.headline || "");
+    setBio(user.bio || "");
+    setSkills((user.skills || []).join(", "));
+    setInterests((user.interests || []).join(", "));
+    setExperience(user.experienceLevel || "Fresher");
+    setAvailability(availabilityToText(user.availability));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user && user.id]);
+
+  useEffect(
+    () => () => {
+      if (navigateTimerRef.current) clearTimeout(navigateTimerRef.current);
+    },
+    []
+  );
 
   // Validation is shown beside Save Profile and scrolled into view,
   // so it is visible even when the user is at the bottom of the form.
@@ -130,6 +187,7 @@ function Profile() {
 
   async function handleSubmit(e) {
     e.preventDefault();
+    if (sendingRef.current) return;
     setError("");
     setMessage("");
     if (!name.trim()) {
@@ -141,6 +199,7 @@ function Profile() {
       setError(parsed.error);
       return;
     }
+    sendingRef.current = true;
     setLoading(true);
     try {
       const res = await api.put("/users/me", {
@@ -154,10 +213,11 @@ function Profile() {
       });
       setUser(res.data);
       setMessage("Profile saved. Taking you to Find Peers...");
-      setTimeout(() => navigate("/peers"), 1500);
+      navigateTimerRef.current = setTimeout(() => navigate("/peers"), 1500);
     } catch (err) {
       setError(err.message);
     } finally {
+      sendingRef.current = false;
       setLoading(false);
     }
   }
@@ -187,7 +247,9 @@ function Profile() {
           id="profile-name"
           autoComplete="name"
           value={name}
-          onChange={(e) => setName(e.target.value)}
+          onChange={(e) => { setName(e.target.value); setError(""); }}
+          maxLength={100}
+          disabled={loading}
         />
         <label htmlFor="profile-headline">Headline</label>
         <textarea
@@ -195,14 +257,18 @@ function Profile() {
           className="headline-input"
           rows="2"
           value={headline}
-          onChange={(e) => setHeadline(e.target.value)}
+          onChange={(e) => { setHeadline(e.target.value); setError(""); }}
+          maxLength={150}
+          disabled={loading}
           placeholder="Full stack student"
         />
         <label htmlFor="profile-bio">Bio</label>
         <textarea
           id="profile-bio"
           value={bio}
-          onChange={(e) => setBio(e.target.value)}
+          onChange={(e) => { setBio(e.target.value); setError(""); }}
+          maxLength={1000}
+          disabled={loading}
           rows="3"
           placeholder="Write a few lines about yourself"
         />
@@ -210,7 +276,8 @@ function Profile() {
         <input
           id="profile-skills"
           value={skills}
-          onChange={(e) => setSkills(e.target.value)}
+          onChange={(e) => { setSkills(e.target.value); setError(""); }}
+          disabled={loading}
           placeholder="React, JavaScript, DSA"
         />
         <p className="hint">Separate skills with commas. Repeats are removed.</p>
@@ -218,14 +285,16 @@ function Profile() {
         <input
           id="profile-interests"
           value={interests}
-          onChange={(e) => setInterests(e.target.value)}
+          onChange={(e) => { setInterests(e.target.value); setError(""); }}
+          disabled={loading}
           placeholder="Frontend, Web Development"
         />
         <label htmlFor="profile-experience">Experience level</label>
         <select
           id="profile-experience"
           value={experience}
-          onChange={(e) => setExperience(e.target.value)}
+          onChange={(e) => { setExperience(e.target.value); setError(""); }}
+          disabled={loading}
         >
           <option value="Fresher">Fresher</option>
           <option value="1-2 years">1-2 years</option>
@@ -237,7 +306,8 @@ function Profile() {
         <textarea
           id="profile-availability"
           value={availability}
-          onChange={(e) => setAvailability(e.target.value)}
+          onChange={(e) => { setAvailability(e.target.value); setError(""); }}
+          disabled={loading}
           rows="3"
           placeholder={"Monday 18:00-20:00\nSaturday 10:00-12:00"}
         />

@@ -39,9 +39,13 @@ export function AuthProvider({ children }) {
     api
       .get("/auth/me")
       .then((res) => setUser(res.data))
-      .catch(() => {
-        localStorage.removeItem("meetconnect_token");
-        setUser(null);
+      .catch((err) => {
+        // Only a real 401 means the login is invalid. A network
+        // or server problem must not throw away a valid login.
+        if (err && err.status === 401) {
+          localStorage.removeItem("meetconnect_token");
+          setUser(null);
+        }
       })
       .finally(() => setLoading(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -51,6 +55,7 @@ export function AuthProvider({ children }) {
     const res = await api.post("/auth/login", { email, password });
     localStorage.setItem("meetconnect_token", res.data.token);
     setUser(res.data.user);
+    setLoading(false);
     return res.data.user;
   }
 
@@ -58,12 +63,14 @@ export function AuthProvider({ children }) {
     const res = await api.post("/auth/register", { name, email, password });
     localStorage.setItem("meetconnect_token", res.data.token);
     setUser(res.data.user);
+    setLoading(false);
     return res.data.user;
   }
 
   function logout() {
     localStorage.removeItem("meetconnect_token");
     setUser(null);
+    setLoading(false);
   }
 
   return (

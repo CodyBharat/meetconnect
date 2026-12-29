@@ -1,21 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../services/api";
-
-// Remove repeated tags (case-insensitive). A word that is already
-// shown as a skill, for example "System Design", is not shown
-// again as an interest on the same card.
-function uniqueTags(list, exclude = []) {
-  const seen = new Set(exclude.map((item) => String(item).toLowerCase()));
-  const result = [];
-  (list || []).forEach((item) => {
-    const key = String(item).trim().toLowerCase();
-    if (!key || seen.has(key)) return;
-    seen.add(key);
-    result.push(item);
-  });
-  return result;
-}
+import { uniqueTags } from "../utils/tags";
 
 function FindPeers() {
   const [peers, setPeers] = useState([]);
@@ -31,10 +17,13 @@ function FindPeers() {
     interest: "",
   });
   const [error, setError] = useState("");
+  const requestVersionRef = useRef(0);
 
   // filters is passed in, so Clear Filters can load with empty values
   // without waiting for the state above to update.
   const loadPeers = useCallback(async (filters) => {
+    const version = requestVersionRef.current + 1;
+    requestVersionRef.current = version;
     setLoading(true);
     setError("");
     const params = new URLSearchParams();
@@ -46,16 +35,17 @@ function FindPeers() {
 
     try {
       const res = await api.get("/users/peers?" + params.toString());
-      setPeers(res.data);
+      if (version !== requestVersionRef.current) return;
+      setPeers(Array.isArray(res.data) ? res.data : []);
       setApplied({
         search: filters.search.trim(),
         skill: filters.skill.trim(),
         interest: filters.interest.trim(),
       });
     } catch (err) {
-      setError(err.message);
+      if (version === requestVersionRef.current) setError(err.message);
     } finally {
-      setLoading(false);
+      if (version === requestVersionRef.current) setLoading(false);
     }
   }, []);
 
@@ -95,7 +85,7 @@ function FindPeers() {
 
       <form className="filters" onSubmit={handleSearch}>
         <div className="filter-field">
-          <label htmlFor="filter-search">Search by name</label>
+          <label htmlFor="filter-search">Search name, skill or interest</label>
           <input
             id="filter-search"
             placeholder="e.g. Priya"
