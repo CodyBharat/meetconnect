@@ -8,7 +8,7 @@ MeetConnect helps students and job seekers find a peer for mock interview practi
 - GitHub: https://github.com/CodyBharat/meetconnect
 - API documentation: https://www.postman.com/bharat-9462-s-team/meetconnect/collection/c8gfgm8/meetconnect-api?action=share&creator=27484879
 
-Deployment: full Azure — frontend and backend are two Azure App Service web apps sharing one Basic B1 App Service plan in India South Central, database on MongoDB Atlas. The Vercel link is kept only as a backup. The frontend web app runs a small Node static server (`client/server.js`, built-in modules only) that serves the Vite build and falls back to `index.html` for React Router pages.
+Deployment: full Azure — frontend and backend are two Azure App Service web apps in India South Central, database on MongoDB Atlas. The frontend web app runs a small Node static server (`client/server.js`, built-in modules only) that serves the Vite build and falls back to `index.html` for React Router pages.
 
 ## Features
 
@@ -16,14 +16,14 @@ Deployment: full Azure — frontend and backend are two Azure App Service web ap
 - Profile with headline, bio, skills, interests, experience and availability. After saving, the website takes the user to Find Peers
 - Find peers with search and filters
 - Match score out of 100 for every peer
-- Schedule mock interview on topics like DSA, React, HR, System Design and JavaScript. If the chosen time is outside the peer availability, a clear warning asks for confirmation before sending or rescheduling
+- Schedule a mock interview on topics like DSA, React, HR, System Design and JavaScript. If the chosen time is outside the peer's availability, a clear warning asks for confirmation before sending or rescheduling
 - Accept, decline, reschedule, cancel and complete sessions. A session can be marked completed only after its scheduled time
-- Double booking check: sessions are 45 minutes, overlapping sessions are rejected
-- Feedback with rating after completed session
+- Double-booking check: sessions are 45 minutes; overlapping sessions are rejected
+- Feedback with rating after a completed session
 - Notifications for session updates, with a starting-soon reminder and Join Now button
-- Accepted session gets its own live room. Join Now opens 15 minutes before the session on Home, My Sessions and Notifications, shows starting now at session time, and stays open for 60 minutes if user is late
+- Accepted session gets its own live room. Join Now opens 15 minutes before the session on Home, My Sessions and Notifications, shows starting now at session time, and stays open for 60 minutes if the user is late
 - Live meeting room: create instant or scheduled meeting, join by code/link, guest name join, WebRTC video/audio, mic/camera toggles, screen sharing, Socket.io chat with saved history, shared code editor with language selection and JavaScript run output, join/leave notices, host lock/mute/remove/end controls
-- AI Interview Coach: practice question, ask a doubt, or check your answer against the interview question
+- AI Interview Coach: practice questions, ask a doubt, or check your answer against the interview question
 - 15 demo users from seed file, so peer list is not empty. Demo login sees 14 peers
 - Professional navy and blue design, easy to use on mobile and desktop
 
@@ -34,8 +34,8 @@ Deployment: full Azure — frontend and backend are two Azure App Service web ap
 - Live video/audio: WebRTC peer-to-peer (STUN server for connection setup)
 - Database: MongoDB with Mongoose
 - Auth: JWT and bcryptjs
-- AI: Google Gemini API (optional, demo mode works without key)
-- Other: cors, dotenv
+- AI: Google Gemini API ( demo mode works without a key as well)
+- Other: cors, .env
 
 ## Folder Structure
 
@@ -63,7 +63,7 @@ meetconnect/
 
 ## How To Run
 
-First start MongoDB on your computer, or use MongoDB Atlas.
+First, start MongoDB on your computer, or use MongoDB Atlas.
 
 ### Backend
 
@@ -72,7 +72,7 @@ cd server
 npm install
 ```
 
-Make a `.env` file in server folder. See `.env.example`.
+Make a `.env` file in the server folder. See `.env.example`.
 
 ```
 MONGO_URI=mongodb://127.0.0.1:27017/meetconnect
@@ -83,14 +83,14 @@ GEMINI_API_KEY=
 GEMINI_MODEL=gemini-3.8-flash
 ```
 
-Then add demo users and start server. Note: seed resets MeetConnect demo data in that database, including old live meetings, chat and shared code, so run it only for first setup or a full reset:
+Then add demo users and start the server. Note: seed resets MeetConnect demo data in that database, including old live meetings, chat and shared code, so run it only for the first setup or a full reset:
 
 ```
 npm run seed
 npm start
 ```
 
-Server runs on http://localhost:5000
+The server runs on http://localhost:5000
 
 ### Frontend
 
@@ -102,7 +102,7 @@ npm run dev
 
 Frontend runs on http://localhost:5173
 
-Make a `.env` file in client folder so frontend knows the backend address:
+Make a `.env` file in the client folder so the frontend knows the backend address:
 
 ```
 VITE_API_URL=http://localhost:5000/api
@@ -110,19 +110,19 @@ VITE_API_URL=http://localhost:5000/api
 
 ### If port 5000 is busy
 
-If another app is using port 5000 on your computer, run backend on another port, for example 5001. Change BOTH places:
+If another app is using port 5000 on your computer, run the backend on another port, for example 5001. Change BOTH places:
 
 1. In `server/.env`: `PORT=5001`
 2. In `client/.env`: `VITE_API_URL=http://localhost:5001/api`
 
-Then restart backend and frontend, and hard refresh the browser (Cmd + Shift + R on Mac). If only one side is changed, login and register will show a cannot-connect error.
+Then restart the backend and frontend, and hard refresh the browser (Cmd + Shift + R on Mac). If only one side is changed, login and register will show a cannot-connect error.
 
 ## Demo Login
 
 Email: demo@meetconnect.app
 Password: demo1234
 
-All seeded demo users have same password demo1234.
+All seeded demo users have the same password: demo1234.
 
 ## API List
 
@@ -150,21 +150,21 @@ All seeded demo users have same password demo1234.
 | GET | /api/meetings/:code | Meeting info for join link/guest | No |
 | POST | /api/ai/coach | AI Interview Coach: topic, mode (question/doubt/feedback), message | Yes |
 
-All responses are JSON. Success response has `success: true` and `data`. Error response has `success: false` and `message`.
+All responses are JSON. A success response has `success: true` and `data`. An error response has `success: false` and `message`.
 
 ## AI Interview Coach
 
-Sometimes no peer is free. Then student can practice alone with AI Coach page. User selects topic (DSA, React, JavaScript, HR, System Design) and mode: practice question, ask a doubt, or check my answer. A request is sent only when the user presses Send; changing topic or mode never sends by itself.
+Sometimes no peer is free. Then the student can practice alone with the AI Coach page. The user selects a topic (DSA, React, JavaScript, HR, System Design) and mode: practice question, ask a doubt, or check my answer. A request is sent only when the user presses Send; changing topic or mode never sends anything by itself.
 
-Backend calls Google Gemini API (gemini-3.8-flash). In check-my-answer mode, the interview question is also sent, so the answer is checked against the correct question. API key is kept in server `.env` file as `GEMINI_API_KEY`. Key is never kept in frontend code. User text is sent to Google only when the key is added.
+The backend calls the Google Gemini API (gemini-3.8-flash). In check-my-answer mode, the interview question is also sent, so the answer is checked against the correct question. API key is kept in the server `.env` file as `GEMINI_API_KEY`. The key is never kept in frontend code. User text is sent to Google only when the key is added.
 
-If key is not added, demo mode works. Demo mode gives built-in practice questions and clearly shows demo mode message on page. I did not fake AI answers.
+If the key is not added, demo mode works. Demo mode gives built-in practice questions and clearly shows a demo mode message on the page. I did not fake AI answers.
 
 ## Live Meeting Room
 
-When a peer accepts a session, a live room is created for that session automatically. Both users see the room code, and Join Now appears 15 minutes before the session time on Home, My Sessions and Notifications. At session time it says starting now, and it stays available for 60 minutes after, so a late user can still join. Rescheduling moves the room to the new time and cancelling ends it. If the host ends the meeting, everyone in the room returns to the meeting lobby with Join already disabled as **Meeting ended** at once, with no reload needed (the `meeting-ended` Socket.io event updates the page state). Join also stays disabled on Home, My Sessions, Notifications, Live Meetings and the direct room link; loading those pages does not reopen it. Only an explicit reschedule to a new time opens the room again.
+When a peer accepts a session, a live room is created for that session automatically. Both users see the room code, and Join Now appears 15 minutes before the session time on Home, My Sessions and Notifications. At session time, it says starting now, and it stays available for 60 minutes after, so a late user can still join. Rescheduling moves the room to the new time and cancelling ends it. If the host ends the meeting, everyone in the room returns to the meeting lobby with Join already disabled as **Meeting ended** at once, with no reload needed (the `meeting-ended` Socket.io event updates the page state). Join also stays disabled on Home, My Sessions, Notifications, Live Meetings and the direct room link; loading those pages does not reopen it. Only an explicit reschedule to a new time opens the room again.
 
-Logged-in user can also create an instant or scheduled meeting from Live Meetings page and share the code or link. Scheduled meetings show date and time on Home and Live Meetings page, with a reminder highlight when it is time to join. Join opens 15 minutes before the scheduled time and closes 60 minutes after it; the invite link can still be copied before that. Guest can open the link and join with only a name. Camera and microphone start off; the user switches them on before joining or inside the room. Switching the camera on in the lobby shows a private preview before joining, and the same stream is reused in the room. Instant meeting links expire after 2 hours, so old links show Expired with Join and Copy disabled instead of staying open forever. Sessions whose time has passed move to History as expired. Inside the room, WebRTC connects camera/microphone directly between browsers. Socket.io on the backend only passes connection signals, chat messages, shared code and host controls. Host can lock the room, mute everyone, remove a participant and end the meeting. Invalid or closed meeting links disable Join and Copy actions, validation messages appear beside their form, and phone layout keeps the header and call controls reachable without covering room content. Screen sharing replaces the camera video. Shared code editor supports JavaScript, Python, Java, C++ and HTML selection; Run button executes JavaScript and shares output with the room.
+A logged-in user can also create an instant or scheduled meeting from the Live Meetings page and share the code or link. Scheduled meetings show date and time on Home and Live Meetings pages, with a reminder highlight when it is time to join. Join opens 15 minutes before the scheduled time and closes 60 minutes after it; the invite link can still be copied before that. Guests can open the link and join with only a name. Camera and microphone start off; the user switches them on before joining or inside the room. Switching the camera on in the lobby shows a private preview before joining, and the same stream is reused in the room. Instant meeting links expire after 2 hours, so old links show Expired with Join and Copy disabled instead of staying open forever. Sessions whose time has passed move to History as expired. Inside the room, WebRTC connects camera/microphone directly between browsers. Socket.io on the backend only passes connection signals, chat messages, shared code and host controls. The host can lock the room, mute everyone, remove a participant and end the meeting. Invalid or closed meeting links disable Join and Copy actions; validation messages appear beside their form, and the phone layout keeps the header and call controls reachable without covering room content. Screen sharing replaces the camera video. The shared code editor supports JavaScript, Python, Java, C++ and HTML selection; the Run button executes JavaScript and shares output with the room.
 
 ## Match Score
 
@@ -191,7 +191,7 @@ Peers are sorted by match score, highest first.
 
 ## Testing
 
-I wrote a simple test file in server folder. It uses in-memory MongoDB, so real database is not needed.
+I wrote a simple test file in the server folder. It uses in-memory MongoDB, so a real database is not needed.
 
 ```
 cd server
@@ -207,7 +207,7 @@ It has 144 tests. It tests health, register, login, wrong inputs, profile valida
 - Dark/light mode toggle and profile picture upload (not built)
 - Syntax highlighting in the shared code editor and running Python, Java, C++ or HTML code (editor supports writing those languages; Run executes JavaScript only)
 - TURN server for stronger video connection on strict networks
-- Email reminders before session
+- Email reminders before sessions
 - Calendar sync
 - Chat between peers
 - OTP login verification
