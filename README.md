@@ -4,10 +4,10 @@ MeetConnect helps students and job seekers find a peer for mock interview practi
 
 ## Links
 
-- Live website: https://meetconnect-d7d9csbubwdscchj.indiasouthcentral-01.azurewebsites.net
+- Live website: [https://meetconnect-d7d9csbubwdscchj.indiasouthcentral-01.azurewebsites.net](url)
 - Backup website: https://meetconnect-nu.vercel.app
 - GitHub: https://github.com/CodyBharat/meetconnect
-- API documentation: MeetConnect-API.postman_collection.json in this repo
+- API documentation: https://www.postman.com/bharat-9462-s-team/meetconnect/collection/c8gfgm8/meetconnect-api?action=share&creator=27484879
 
 Deployment: full Azure — frontend and backend are two Azure App Service web apps sharing one Basic B1 App Service plan in India South Central, database on MongoDB Atlas. The Vercel link is kept only as a backup. The frontend web app runs a small Node static server (`client/server.js`, built-in modules only) that serves the Vite build and falls back to `index.html` for React Router pages.
 
