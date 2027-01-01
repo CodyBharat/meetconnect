@@ -7,7 +7,7 @@
   "variable": [
     {
       "key": "baseUrl",
-      "value": "https://meetconnect-api-bharat-b7gea4ajbvgydqhj.indiasouthcentral-01.azurewebsites.net"
+      "value": "http://localhost:5001"
     },
     {
       "key": "token",
