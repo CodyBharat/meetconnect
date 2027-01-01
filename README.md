@@ -5,7 +5,6 @@ MeetConnect helps students and job seekers find a peer for mock interview practi
 ## Links
 
 - Live website: https://meetconnect-d7d9csbubwdscchj.indiasouthcentral-01.azurewebsites.net/
-- Backup website: https://meetconnect-nu.vercel.app
 - GitHub: https://github.com/CodyBharat/meetconnect
 - API documentation: https://www.postman.com/bharat-9462-s-team/meetconnect/collection/c8gfgm8/meetconnect-api?action=share&creator=27484879
 
